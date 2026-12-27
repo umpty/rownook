@@ -66,6 +66,18 @@ function memory() {
   return Math.round(mine.reduce((sum, line) => sum + Number.parseInt(line, 10), 0) / 1024);
 }
 
+/** The same for each kind of process, to see which one grows. */
+function parts() {
+  const parts = {};
+  for (const line of run('ps', '-axo', 'rss=,comm=').split('\n')) {
+    const [, size, name] = /^\s*(\d+) .*\/((?:rownook|com\.apple\.WebKit)[^/]*)$/.exec(line) ?? [];
+    if (name) {
+      parts[name.replace('com.apple.WebKit.', '')] = Math.round(size / 1024);
+    }
+  }
+  return parts;
+}
+
 async function until(what, look) {
   for (let turn = 0; turn < 150; turn += 1) {
     if (look()) {
@@ -146,7 +158,7 @@ if (minutes > 0) {
     run(keys, 'cmd+w');
     await sleep(300);
     if (Date.now() - start > next * 60_000) {
-      const now = { minute: next, turns, statements: ran() - before, memory: memory(), work: Math.round(work()) };
+      const now = { minute: next, turns, statements: ran() - before, memory: memory(), work: Math.round(work()), parts: parts() };
       results.long.push(now);
       console.log(JSON.stringify(now));
       next += 1;

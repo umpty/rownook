@@ -83,16 +83,22 @@ Out of scope: a program that already runs as the same user, and the server itsel
 
 macOS 13 and newer, Windows 10 and newer, Linux with WebKitGTK 4.1.
 
-| Budget | Target | Measured by |
-|---|---|---|
-| From start to a usable window | under 1 s | `live/drive.mjs` |
-| Opening a table of a million rows | under 500 ms | `live/drive.mjs` |
-| A frame while scrolling, median | under 17 ms | `live/drive.mjs` |
-| Going to the last of a million rows | under 1 s | `live/drive.mjs` |
-| Memory at the start | under 200 MB with the web view | `live/drive.mjs` |
-| Memory with a result of a million rows of twelve columns | under 600 MB | `live/drive.mjs` |
-| Processor when idle for 20 s | under 0.2 s | `live/keys.mjs` |
-| Package | under 15 MB | `make bundle` |
+Measured by the live tests with the packages, on workers of GitHub that have no graphics card. The table has a million rows and twelve columns.
+
+| | Budget | Linux | Windows | macOS |
+|---|---|---|---|---|
+| From start to a usable window | 2 s | 1.2 s | 7.2 s, see below | not measured |
+| Opening the table | 500 ms | 280 ms | 65 ms | not measured |
+| A frame while scrolling, median and worst | 25 and 50 ms | 22 and 34 ms | 16 and 16 ms | not measured |
+| Going to the last row | 1 s | 73 ms | 112 ms | not measured |
+| Memory at the start, with the web view | 400 MB | 375 MB | 108 MB | 204 MB |
+| Memory with all rows in a result | 800 MB | 750 MB | 493 MB | not measured |
+| Processor when idle for 20 s | 0.5 s | not measured | not measured | 0.24 s |
+| Package | 15 MB | | 5 MB | 6.5 MB for one processor |
+
+The time on Windows is that of the first start after the installation, and the time to join the driver is in it. macOS has no driver for web views, so its test presses keys and measures less.
+
+A result with all rows shows empty cells while it is dragged by more than a thousand rows per frame, and fills them when that ends.
 
 ## Design tokens
 

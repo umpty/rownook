@@ -266,16 +266,33 @@ async function use() {
     fetch('https://example.com/').then(() => done('fetched'), () => done('refused'));
   `);
   check('asks nobody else', outside === 'refused');
-  const inline = await session.run(`
-    try { new Function('window.bad = 1')(); } catch {}
-    const image = document.createElement('img');
-    try { image.setAttribute('onerror', 'window.bad = 1'); } catch {}
-    try { image.outerHTML = '<img src=x onerror="window.bad = 1">'; } catch {}
-    image.src = 'x:';
-    document.body.append(image);
-    return new Promise((done) => setTimeout(() => { image.remove(); done(window.bad === undefined); }, 500));
+  // A driver may run code that the policy forbids. What a timer runs later is no longer the code of the driver.
+  const ran = await session.wait(`
+    const done = arguments[arguments.length - 1];
+    const ran = [];
+    window.ran = (how) => ran.push(how);
+    const attempt = (work) => { try { work(); } catch {} };
+    setTimeout(() => {
+      attempt(() => new Function('window.ran("text as a function")')());
+      attempt(() => (0, eval)('window.ran("eval")'));
+      attempt(() => {
+        const image = document.createElement('img');
+        document.body.append(image);
+        image.outerHTML = '<img id="tried" src="x:" onerror="window.ran(\\'an attribute\\')">';
+      });
+      attempt(() => {
+        const script = document.createElement('script');
+        script.textContent = 'window.ran("a script")';
+        document.body.append(script);
+        script.remove();
+      });
+      setTimeout(() => {
+        document.querySelector('#tried')?.remove();
+        done(ran);
+      }, 800);
+    }, 50);
   `);
-  check('runs no code from a text', inline === true);
+  check('runs no code from a text', ran.length === 0, ran);
 
   await session.click('xpath', '//span[.="SQLite"]');
   await session.type('File', file);
