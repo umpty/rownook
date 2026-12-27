@@ -41,11 +41,6 @@ SESSION
     curl --fail --silent --show-error --location --output "$RUNNER_TEMP/driver.zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
     powershell -NoProfile -Command 'Expand-Archive -Force "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"'
     "$program" --version
-    # Whether it starts at all is easier to see without the driver.
-    "$program" &
-    sleep 10
-    tasklist | grep -iE "rownook|webview2" || echo "it is not running"
-    taskkill //F //T //IM rownook.exe || true
     node live/drive.mjs "$program" "$RUNNER_TEMP/driver/msedgedriver.exe" "$out"
     ;;
   macOS)

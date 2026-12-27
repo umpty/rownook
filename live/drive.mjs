@@ -34,14 +34,31 @@ async function ask(method, path, body) {
 
 class Session {
   static async open() {
+    const session = new Session();
     const options = isWindows
-      ? { browserName: 'webview2', 'ms:edgeChromium': true, 'ms:edgeOptions': { binary: program, args: [], webviewOptions: {} } }
+      ? { browserName: 'webview2', 'ms:edgeOptions': { debuggerAddress: await session.start() } }
       : { 'webkitgtk:browserOptions': { binary: program, args: [] } };
     const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatch: options } });
-    const session = new Session();
     session.path = `/session/${sessionId}`;
     await ask('POST', `${session.path}/timeouts`, { script: 120000 });
     return session;
+  }
+
+  /** The driver of Windows cannot start the program itself, but it can join one that listens. */
+  async start() {
+    const place = '127.0.0.1:9333';
+    const more = { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9333' };
+    this.child = spawn(program, [], { stdio: 'ignore', env: { ...process.env, ...more } });
+    for (let turn = 0; turn < 400; turn += 1) {
+      const answer = await fetch(`http://${place}/json/version`).catch(() => undefined);
+      if (answer?.ok) {
+        return place;
+      }
+      await sleep(50);
+    }
+    const script = "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object CommandLine";
+    console.log(execFileSync('powershell', ['-Command', script], { encoding: 'utf8' }));
+    throw new Error('the web view does not listen');
   }
 
   run(script, ...args) {
@@ -127,6 +144,12 @@ class Session {
 
   async close() {
     await ask('DELETE', this.path);
+    if (this.child) {
+      const ended = new Promise((done) => this.child.once('exit', done));
+      // Without force, so that the window closes as if somebody had closed it.
+      execFileSync('taskkill', ['/PID', String(this.child.pid)]);
+      await Promise.race([ended, sleep(10000).then(() => Promise.reject(new Error('the program does not end')))]);
+    }
     await sleep(1000);
   }
 }
