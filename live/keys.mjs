@@ -56,6 +56,7 @@ for argument in CommandLine.arguments.dropFirst() {
 );
 run('swiftc', '-suppress-warnings', `${keys}.swift`, '-o', keys);
 
+// The first one makes the system ask a question that takes the keyboard away, so it comes last.
 const picture = (name) => run('screencapture', '-x', join(out, `${name}.png`));
 
 /** What the application and its web views take, in megabytes. */
@@ -87,20 +88,17 @@ run('open', '/Applications/rownook.app');
 await sleep(6000);
 const front = run('bash', '-c', 'lsappinfo info -only name "$(lsappinfo front)"');
 check('is in front', front.includes('rownook'), front);
-picture('connections');
 results.memoryAtStart = memory();
 run(keys, 'return');
 await sleep(2500);
 run(keys, 'many', 'return');
 await sleep(2500);
-picture('rows');
 run(keys, 'cmd+t');
 await sleep(800);
 run(keys, "UPDATE many SET name = 'by keys' WHERE id = 1");
 await sleep(300);
 run(keys, 'escape', 'cmd+return');
 await sleep(1500);
-picture('question');
 run(keys, 'tab', 'return');
 const history = join(store, 'history.jsonl');
 const isUsed = await until('runs a statement', () => existsSync(history) && readFileSync(history, 'utf8').includes('by keys'));
@@ -111,7 +109,6 @@ if (!isUsed) {
 const database = new DatabaseSync(file, { readOnly: true });
 check('changes one row', database.prepare("SELECT count(*) AS n FROM many WHERE name = 'by keys'").get().n === 1);
 database.close();
-picture('changed');
 results.memoryAfterUse = memory();
 
 const pid = run('pgrep', '-x', 'rownook');
@@ -152,9 +149,6 @@ if (minutes > 0) {
       const now = { minute: next, turns, statements: ran() - before, memory: memory(), work: Math.round(work()) };
       results.long.push(now);
       console.log(JSON.stringify(now));
-      if (next % 10 === 0) {
-        picture(`long-${next}`);
-      }
       next += 1;
     }
   }
