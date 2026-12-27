@@ -761,7 +761,7 @@ export class RowsView {
       this.#extent = next;
       this.#draw();
       this.grid.reload();
-      this.#status.textContent = `${rowsText(done.rows)} saved`;
+      this.#status.textContent = `${rowsText(done.rows)} ${this.#where.isCopy ? 'applied' : 'saved'}`;
       if (done.altered.length > 0) {
         await tell(
           'Stored differently',

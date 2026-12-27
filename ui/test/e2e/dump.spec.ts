@@ -116,3 +116,23 @@ test('a file that is no dump says why', async ({ page, app }) => {
   await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
   expect(existsSync(join(app.directory, 'store', 'copies'))).toBe(true);
 });
+
+test('a file that is dropped on the window opens', async ({ page, app }) => {
+  const path = join(app.directory, 'shop.sql');
+  writeFileSync(path, shop);
+  const answer = await page.request.post(`${app.origin}/call/choose-dump`, { data: { path } });
+  const { value } = await answer.json();
+  const notices = [
+    { event: 'drag', over: true },
+    { event: 'file', ...value },
+  ];
+  await page.route('**/call/notice', async (route) => {
+    const next = notices.shift();
+    await (next ? route.fulfill({ json: { value: next } }) : route.continue());
+  });
+  await page.reload();
+  await expect(page.getByText('MySQL file, SQLite copy')).toBeVisible();
+  await openTable(page, 'orders');
+  await expect.poll(() => cells(page)).toEqual([['5', '1']]);
+  await expect(page.locator('.dropping')).toHaveCount(0);
+});

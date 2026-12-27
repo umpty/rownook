@@ -19,9 +19,12 @@
 .side-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   block-size: var(--size-bar);
   padding-inline: var(--space-3) var(--space-2);
+}
+
+.side-head > h1 {
+  flex: 1;
 }
 
 .side-tools {
@@ -284,6 +287,10 @@
   flex: 1;
 }
 
+.toolbar > .segments {
+  align-self: center;
+}
+
 .toolbar select {
   inline-size: auto;
 }
@@ -328,7 +335,21 @@
   inset: 0;
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+.grid:focus-visible {
+  outline: none;
+}
+
+/* The cells would cover a ring that the grid draws itself. */
+.grid-holder:has(> .grid:focus-visible)::after {
+  position: absolute;
+  z-index: var(--layer-raised);
+  inset: 0;
+  outline: var(--focus-width) solid var(--focus);
   outline-offset: calc(-1 * var(--focus-width));
+  content: "";
+  pointer-events: none;
 }
 
 .grid-spacer {
@@ -754,7 +775,6 @@ progress {
 }
 
 .notes {
-  padding-inline-start: var(--space-4);
   user-select: text;
 }
 
