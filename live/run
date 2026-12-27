@@ -41,6 +41,8 @@ SESSION
     curl --fail --silent --show-error --location --output "$RUNNER_TEMP/driver.zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
     powershell -NoProfile -Command 'Expand-Archive -Force "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"'
     "$program" --version
+    # With the rights of an administrator, which workers have, the web view takes no settings from the environment.
+    MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v rownook.exe /t REG_SZ /d "--remote-debugging-port=9333" /f
     node live/drive.mjs "$program" "$RUNNER_TEMP/driver/msedgedriver.exe" "$out"
     ;;
   macOS)

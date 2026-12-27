@@ -32,6 +32,8 @@ async function ask(method, path, body) {
   return value;
 }
 
+const children = [];
+
 class Session {
   static async open() {
     const session = new Session();
@@ -47,8 +49,8 @@ class Session {
   /** The driver of Windows cannot start the program itself, but it can join one that listens. */
   async start() {
     const place = '127.0.0.1:9333';
-    const more = { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9333' };
-    this.child = spawn(program, [], { stdio: 'ignore', env: { ...process.env, ...more } });
+    this.child = spawn(program, [], { stdio: 'ignore' });
+    children.push(this.child);
     for (let turn = 0; turn < 400; turn += 1) {
       const answer = await fetch(`http://${place}/json/version`).catch(() => undefined);
       if (answer?.ok) {
@@ -370,4 +372,8 @@ try {
   writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));
   console.log(results);
   server.kill();
+  for (const child of children) {
+    child.kill();
+  }
+  process.exit();
 }
