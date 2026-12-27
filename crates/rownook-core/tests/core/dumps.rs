@@ -374,12 +374,69 @@ async fn relations_and_keys_are_watched_over() {
             .await
             .contains("refer to this one")
     );
+    let refusal = refused("UPDATE orders SET customer = 99 WHERE id = 10").await;
+    assert!(refusal.contains("no row in customers"), "{refusal}");
     shop.run("DELETE FROM customers WHERE id = 1").await;
     assert_eq!(shop.rows("SELECT id FROM orders").await, ["12"]);
     let saved = shop.saved();
     assert!(
         saved.contains("INSERT INTO `orders` VALUES (12,2,5.50);\n"),
         "{saved}"
+    );
+}
+
+#[tokio::test]
+async fn a_number_that_is_left_open_is_counted_on() {
+    let text = "CREATE TABLE a (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, b int);
+INSERT INTO a VALUES (4,1),(NULL,2);
+INSERT INTO a (b) VALUES (3);
+";
+    let shop = Opened::text(text).await;
+    assert_eq!(shop.rows("SELECT id FROM a").await, ["4", "5", "6"]);
+    assert_eq!(shop.saved(), text);
+    shop.run("INSERT INTO a (b) VALUES (9)").await;
+    assert_eq!(shop.rows("SELECT max(id) FROM a").await, ["7"]);
+}
+
+#[tokio::test]
+async fn what_the_rows_leave_out_is_what_the_server_puts_there() {
+    let text = "CREATE TABLE a (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, b int, c varchar(9) DEFAULT 'x', d varchar(36) DEFAULT (uuid()), e datetime DEFAULT CURRENT_TIMESTAMP);
+INSERT INTO a (b) VALUES (1),(2);
+";
+    let shop = Opened::text(text).await;
+    assert_eq!(
+        shop.rows("SELECT * FROM a").await,
+        [
+            "1|1|x|(uuid())|CURRENT_TIMESTAMP",
+            "2|2|x|(uuid())|CURRENT_TIMESTAMP"
+        ]
+    );
+    assert_eq!(shop.dump.remarks().len(), 2);
+    shop.run("UPDATE a SET b = 5 WHERE id = 2").await;
+    assert_eq!(shop.saved(), text.replace("(2)", "(5)"));
+    let summary = shop.dump.summary().unwrap();
+    assert_eq!(summary.changes[0].row, "`id` = 2");
+    for change in ["c = 'y'", "id = 9", "d = 'z'"] {
+        shop.run(&format!("UPDATE a SET {change} WHERE id = 2"))
+            .await;
+        let refused = shop.save("x.sql").unwrap_err().to_string();
+        assert!(
+            refused.contains("leave this column out"),
+            "{change}: {refused}"
+        );
+        shop.run("UPDATE a SET c = 'x', id = 2, d = '(uuid())' WHERE b = 5")
+            .await;
+    }
+    assert!(
+        shop.session
+            .execute("INSERT INTO a (b) VALUES (3)")
+            .await
+            .is_err()
+    );
+    shop.run("INSERT INTO a (b, d) VALUES (3, 'u')").await;
+    assert!(
+        shop.saved()
+            .contains("INSERT INTO `a` (`id`, `b`, `c`, `d`, `e`) VALUES (3,3,'x','u','20")
     );
 }
 
@@ -737,7 +794,10 @@ async fn real_dumps_hold_what_was_changed() {
         if name.starts_with("pg_dump") {
             // Otherwise the server would give the next row a number that is taken.
             let text = String::from_utf8_lossy(&saved);
-            assert!(text.contains("setval('public.people_id_seq', 9, true)"), "{name}");
+            assert!(
+                text.contains("setval('public.people_id_seq', 9, true)"),
+                "{name}"
+            );
         }
         // What was not touched is still there, line by line.
         let lines = |text: &[u8]| {

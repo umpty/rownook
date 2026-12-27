@@ -1,8 +1,8 @@
 //! What differs between a dump and its copy.
 
 use super::copy::{BLOCKS, CHANGED, Content, Dump, Form, Held, PLACES, dialect};
-use super::define::Reader;
-use super::load::{columns_in_copy, place_of, usual};
+use super::define::{Default, Reader};
+use super::load::{columns_in_copy, left_open, place_of, usual};
 use super::read::row_again;
 use super::save::Source;
 use super::typed;
@@ -19,6 +19,7 @@ use rusqlite::{Connection, Params, Row};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 const AT_ONCE: i64 = 10_000;
 /// As many changes as somebody would look through.
@@ -56,6 +57,16 @@ pub struct Summary {
     pub changes: Vec<Change>,
     /// Only the first changes are listed.
     pub is_cut: bool,
+}
+
+/// Where a row stands in the file.
+#[derive(Clone, Copy)]
+pub(super) struct Spot {
+    pub id: i64,
+    pub start: u64,
+    pub end: u64,
+    /// The number that it got here, because the file leaves it open.
+    pub given: Option<i64>,
 }
 
 /// A block of rows by its place in the file, with the numbers of its rows.
@@ -161,23 +172,23 @@ impl<'a> Changes<'a> {
     }
 
     /// Where rows stand in the file, up to a number of them at once.
-    pub(super) fn places(
-        &self,
-        held: &Held,
-        first: i64,
-        last: i64,
-    ) -> Result<Vec<(i64, u64, u64)>> {
+    pub(super) fn places(&self, held: &Held, first: i64, last: i64) -> Result<Vec<Spot>> {
         let base = place_of(held.number, 0);
         self.ask(
             &format!(
-                "SELECT number, at, size FROM {} WHERE number BETWEEN ?1 AND ?2 ORDER BY number LIMIT {AT_ONCE}",
+                "SELECT number, at, size, given FROM {} WHERE number BETWEEN ?1 AND ?2 ORDER BY number LIMIT {AT_ONCE}",
                 Self::own(held, PLACES)
             ),
             (base + first, base + last),
             |row| {
                 let at = row.get::<_, i64>(1)?.cast_unsigned();
                 let size = row.get::<_, i64>(2)?.cast_unsigned();
-                Ok((row.get::<_, i64>(0)? - base, at, at + size))
+                Ok(Spot {
+                    id: row.get::<_, i64>(0)? - base,
+                    start: at,
+                    end: at + size,
+                    given: row.get(3)?,
+                })
             },
         )
     }
@@ -326,8 +337,14 @@ impl<'a> Changes<'a> {
             .ok_or_else(|| Problem::refused("The copy lost a row"))
     }
 
-    /// The values of a row of the file in the form that the copy gives them.
-    fn original(&self, held: &Held, values: Vec<Stored>, form: &Form) -> Result<Vec<Stored>> {
+    /// The values of a row of the file in the form that the copy gave them at first, for all columns.
+    fn original(
+        &self,
+        held: &Held,
+        values: Vec<Stored>,
+        form: &Form,
+        given: Option<i64>,
+    ) -> Result<Vec<Stored>> {
         let scratch = format!("temp.\"rownook scratch {}\"", held.number);
         if self.scratches.borrow_mut().insert(held.number) {
             let columns = columns_in_copy(self.dump.engine, held)?;
@@ -336,14 +353,24 @@ impl<'a> Changes<'a> {
                 .map_err(|error| explain(&error))?;
         }
         let all = &held.table().columns;
-        let values: Vec<Stored> = form
-            .columns
-            .iter()
-            .zip(values)
-            .map(|(place, value)| value.for_copy(all[*place].kind))
-            .collect();
-        let names = Self::names(held, form.columns.iter().copied());
-        let marks = vec!["?"; values.len()].join(", ");
+        let given = || given.map_or(Stored::Null, Stored::Integer);
+        let (mut places, mut cells) = (Vec::new(), Vec::new());
+        for (place, value) in form.columns.iter().zip(values) {
+            let is_open =
+                value == Stored::Null && held.definition.defaults[*place] == Default::Count;
+            places.push(*place);
+            cells.push(if is_open {
+                given()
+            } else {
+                value.for_copy(all[*place].kind)
+            });
+        }
+        for (place, value) in left_open(held, &form.columns) {
+            places.push(place);
+            cells.push(value.unwrap_or_else(given));
+        }
+        let names = Self::names(held, places.iter().copied());
+        let marks = vec!["?"; cells.len()].join(", ");
         let run = |statement: &str, values: &[Stored]| {
             self.connection
                 .prepare_cached(statement)
@@ -353,8 +380,9 @@ impl<'a> Changes<'a> {
         run(&format!("DELETE FROM {scratch}"), &[])?;
         run(
             &format!("INSERT INTO {scratch} ({names}) VALUES ({marks})"),
-            &values,
+            &cells,
         )?;
+        let names = Self::names(held, 0..all.len());
         self.values(&format!("SELECT {names} FROM {scratch}"), [])?
             .ok_or_else(|| Problem::refused("The copy lost a row"))
     }
@@ -399,14 +427,14 @@ impl<'a> Changes<'a> {
         }
     }
 
-    /// A row of the file with what was changed in it, and which columns that are.
-    pub(super) fn changed(
+    /// Reads a row of the file, with where each of its values stands.
+    fn known(
         &self,
         held: &Held,
-        id: i64,
+        spot: Spot,
         raw: &[u8],
         form: &Form,
-    ) -> Result<(Vec<u8>, Cells)> {
+    ) -> Result<(Vec<Stored>, Vec<Range<usize>>)> {
         let all = &held.table().columns;
         let kinds: Vec<(Kind, usize)> = form
             .columns
@@ -414,16 +442,28 @@ impl<'a> Changes<'a> {
             .map(|place| (all[*place].kind, all[*place].width()))
             .collect();
         let read = row_again(raw, form.writing, &kinds, form.is_copy)?;
-        let (values, ranges): (Vec<Stored>, Vec<_>) = read.into_iter().unzip();
-        let before = self.original(held, values, form)?;
-        let now = self.current(held, id)?;
+        let (values, ranges) = read.into_iter().unzip();
+        Ok((self.original(held, values, form, spot.given)?, ranges))
+    }
+
+    /// A row of the file with what was changed in it, and which columns that are.
+    pub(super) fn changed(
+        &self,
+        held: &Held,
+        spot: Spot,
+        raw: &[u8],
+        form: &Form,
+    ) -> Result<(Vec<u8>, Cells)> {
+        let all = &held.table().columns;
+        let (before, ranges) = self.known(held, spot, raw, form)?;
+        let now = self.current(held, spot.id)?;
         let mut row = Vec::with_capacity(raw.len());
         let mut done = 0;
         let mut changes = Vec::new();
-        for ((place, before), range) in form.columns.iter().zip(&before).zip(ranges) {
+        for (place, range) in form.columns.iter().zip(ranges) {
             let column = &all[*place];
             let value = &now[*place];
-            if column.generated || value == before {
+            if column.generated || *value == before[*place] {
                 continue;
             }
             row.extend_from_slice(&raw[done..range.start]);
@@ -433,7 +473,7 @@ impl<'a> Changes<'a> {
         }
         row.extend_from_slice(&raw[done..]);
         for (place, column) in all.iter().enumerate() {
-            if !form.columns.contains(&place) && !column.generated && now[place] != Stored::Null {
+            if !form.columns.contains(&place) && !column.generated && now[place] != before[place] {
                 return Err(Problem::refused(format!(
                     "{}.{}: the rows in the file leave this column out, so it cannot be changed",
                     held.table().name,
@@ -498,21 +538,6 @@ impl<'a> Changes<'a> {
                 |raw| String::from_utf8_lossy(&raw).into_owned(),
             )
     }
-
-    fn all_values(held: &Held, raw: &[u8], form: &Form) -> Result<Vec<Stored>> {
-        let all = &held.table().columns;
-        let kinds: Vec<(Kind, usize)> = form
-            .columns
-            .iter()
-            .map(|place| (all[*place].kind, all[*place].width()))
-            .collect();
-        let read = row_again(raw, form.writing, &kinds, form.is_copy)?;
-        let mut values = vec![Stored::Null; all.len()];
-        for (place, (value, _)) in form.columns.iter().zip(read) {
-            values[*place] = value.for_copy(all[*place].kind);
-        }
-        Ok(values)
-    }
 }
 
 /// Adds up what happens to one table.
@@ -547,24 +572,25 @@ impl Count<'_, '_> {
             };
             let form = &changes.content.forms[block.form];
             for (id, fate) in changes.fates(held, block.first, block.last)? {
-                let [(_, at, end)] = changes.places(held, id, id)?[..] else {
+                let [spot] = changes.places(held, id, id)?[..] else {
                     return Err(Problem::refused("The copy lost the place of a row"));
                 };
-                let raw = source.read(at, end)?;
+                let raw = source.read(spot.start, spot.end)?;
+                let (before, _) = changes.known(held, spot, &raw, form)?;
                 if fate == Fate::Removed {
                     self.counts.removed += 1;
-                    let row = changes.pointer(held, id, &Changes::all_values(held, &raw, form)?);
+                    let row = changes.pointer(held, id, &before);
                     self.show(Verb::Delete, row, |table, row| {
                         format!("DELETE FROM {table} WHERE {row}")
                     });
                     continue;
                 }
-                let (_, cells) = changes.changed(held, id, &raw, form)?;
+                let (_, cells) = changes.changed(held, spot, &raw, form)?;
                 if cells.is_empty() {
                     continue;
                 }
                 self.counts.changed += 1;
-                let row = changes.pointer(held, id, &Changes::all_values(held, &raw, form)?);
+                let row = changes.pointer(held, id, &before);
                 let sets: Vec<String> = cells
                     .iter()
                     .map(|(place, value)| {

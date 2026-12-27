@@ -226,15 +226,15 @@ impl Writer<'_> {
         while next <= block.last {
             self.job.check()?;
             let places = self.changes.places(held, next, block.last)?;
-            let Some((last, ..)) = places.last() else {
+            let Some(last) = places.last() else {
                 return Err(Problem::refused("The copy lost the place of a row"));
             };
-            next = last + 1;
-            for (id, at, end) in places {
-                let mut gap = self.source.read(before, at)?;
-                let raw = self.source.read(at, end)?;
-                before = end;
-                if id == block.first {
+            next = last.id + 1;
+            for spot in places {
+                let mut gap = self.source.read(before, spot.start)?;
+                let raw = self.source.read(spot.start, spot.end)?;
+                before = spot.end;
+                if spot.id == block.first {
                     let start = std::mem::take(&mut gap);
                     if written.is_copy {
                         self.part.write(&start)?;
@@ -242,10 +242,10 @@ impl Writer<'_> {
                         opening = Some(start);
                     }
                 }
-                let fate = fates.binary_search_by_key(&id, |(id, _)| *id);
+                let fate = fates.binary_search_by_key(&spot.id, |(id, _)| *id);
                 let row = match fate.map(|place| fates[place].1) {
                     Ok(Fate::Removed) => continue,
-                    Ok(Fate::Changed) => self.changes.changed(held, id, &raw, written)?.0,
+                    Ok(Fate::Changed) => self.changes.changed(held, spot, &raw, written)?.0,
                     Err(_) => raw,
                 };
                 self.part.write(&opening.take().unwrap_or(gap))?;
@@ -293,8 +293,8 @@ impl Writer<'_> {
             if is_whole {
                 form = form_of_last.clone();
                 if !form.is_copy {
-                    let (_, at, _) = self.changes.places(held, block.first, block.first)?[0];
-                    opening = self.source.read(block.start, at)?;
+                    let spot = self.changes.places(held, block.first, block.first)?[0];
+                    opening = self.source.read(block.start, spot.start)?;
                 }
             }
         }

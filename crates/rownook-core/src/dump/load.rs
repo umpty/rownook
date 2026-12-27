@@ -443,11 +443,39 @@ pub(super) fn prepare(connection: &Connection, schema: &str) -> Result<()> {
     let schema = dialect().name(schema);
     connection
         .execute_batch(&format!(
-            "CREATE TABLE {schema}.{PLACES} (number INTEGER PRIMARY KEY, at INTEGER, size INTEGER);
+            "CREATE TABLE {schema}.{PLACES} (number INTEGER PRIMARY KEY, at INTEGER, size INTEGER, given INTEGER);
              CREATE TABLE {schema}.{BLOCKS} (start INTEGER PRIMARY KEY, end INTEGER, held INTEGER, first INTEGER, last INTEGER, form INTEGER);
              CREATE TABLE {schema}.{CHANGED} (held INTEGER, id INTEGER, PRIMARY KEY (held, id)) WITHOUT ROWID"
         ))
         .map_err(|error| explain(&error))
+}
+
+/// The columns that the rows of a file leave out and that a server would not leave empty. `None` stands for one that
+/// counts. The others show what the server would work out.
+pub(super) fn left_open(held: &Held, columns: &[usize]) -> Vec<(usize, Option<Stored>)> {
+    let mut found: Vec<(usize, Option<Stored>)> = Vec::new();
+    for (place, column) in held.table().columns.iter().enumerate() {
+        if columns.contains(&place) || column.generated {
+            continue;
+        }
+        let shown = || Stored::Expression(column.default.clone().unwrap_or_default().into_bytes());
+        match held.definition.defaults[place] {
+            Default::Count if found.iter().all(|(_, value)| value.is_some()) => {
+                found.push((place, None));
+            }
+            Default::Now | Default::Expression(_) => found.push((place, Some(shown()))),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// How the rows of the block that is read now go into the copy.
+struct Insert {
+    table: usize,
+    columns: Vec<usize>,
+    open: Vec<(usize, Option<Stored>)>,
+    statement: String,
 }
 
 pub(super) struct Loader<'a> {
@@ -456,8 +484,7 @@ pub(super) struct Loader<'a> {
     pub directory: PathBuf,
     pub job: &'a Arc<Job>,
     pub content: Content,
-    /// The statement for the rows of the block that is read now.
-    insert: Option<(usize, Vec<usize>, String)>,
+    insert: Option<Insert>,
     /// The first row of that block.
     first: i64,
     /// What names a table before the table is there.
@@ -731,7 +758,7 @@ impl Visitor for Loader<'_> {
         let is_known = self
             .insert
             .as_ref()
-            .is_some_and(|(_, known, _)| known == columns);
+            .is_some_and(|insert| insert.columns == columns);
         if !is_known {
             let held = self
                 .content
@@ -739,9 +766,11 @@ impl Visitor for Loader<'_> {
                 .ok_or_else(|| Problem::refused("The rows have no table"))?;
             let table = held.table();
             let mut names = vec![held.row_number()?.to_owned()];
+            let open = left_open(held, columns);
             names.extend(
                 columns
                     .iter()
+                    .chain(open.iter().map(|(place, _)| place))
                     .map(|place| dialect().name(&table.columns[*place].name)),
             );
             let marks = vec!["?"; names.len()];
@@ -752,18 +781,27 @@ impl Visitor for Loader<'_> {
                 marks.join(", ")
             );
             self.first = held.loaded + 1;
-            self.insert = Some((held.number, columns.to_vec(), statement));
+            self.insert = Some(Insert {
+                table: held.number,
+                columns: columns.to_vec(),
+                open,
+                statement,
+            });
         }
-        let Some((number, _, statement)) = &self.insert else {
+        let Some(insert) = &self.insert else {
             return Ok(());
         };
-        let held = &mut self.content.tables[*number];
+        let number = insert.table;
+        let held = &mut self.content.tables[number];
         held.loaded += 1;
         if held.loaded >= MOST_ROWS {
             return Err(Problem::refused("A table of the file has too many rows"));
         }
         let mut cells = vec![Stored::Integer(held.loaded)];
-        for (place, value) in columns.iter().zip(values) {
+        let mut given = None;
+        let open = insert.open.iter();
+        let open = open.map(|(place, value)| (place, value.clone().unwrap_or(Stored::Null)));
+        for (place, value) in columns.iter().zip(values).chain(open) {
             let column = &held.definition.table.columns[*place];
             if column.generated {
                 // `DEFAULT` stands where no value is.
@@ -771,7 +809,7 @@ impl Visitor for Loader<'_> {
                     cells.push(Stored::Null);
                     continue;
                 }
-                self.computed.insert((*number, *place));
+                self.computed.insert((number, *place));
             }
             if matches!(value, Stored::Expression(_)) {
                 let name = format!("{}.{}", held.definition.table.name, column.name);
@@ -780,8 +818,9 @@ impl Visitor for Loader<'_> {
             let mut value = value.for_copy(column.kind);
             if held.definition.defaults[*place] == Default::Count {
                 // The server would count on here.
-                let highest = self.highest.entry(*number).or_default();
+                let highest = self.highest.entry(number).or_default();
                 if value == Stored::Null {
+                    given = Some(highest.saturating_add(1));
                     value = Stored::Integer(highest.saturating_add(1));
                 }
                 if let Stored::Integer(number) = value {
@@ -792,7 +831,7 @@ impl Visitor for Loader<'_> {
         }
         let mut insert = self
             .connection
-            .prepare_cached(statement)
+            .prepare_cached(&insert.statement)
             .map_err(|error| explain(&error))?;
         insert
             .execute(rusqlite::params_from_iter(&cells))
@@ -800,13 +839,18 @@ impl Visitor for Loader<'_> {
         let mut place = self
             .connection
             .prepare_cached(&format!(
-                "INSERT INTO {}.{PLACES} VALUES (?1, ?2, ?3)",
+                "INSERT INTO {}.{PLACES} VALUES (?1, ?2, ?3, ?4)",
                 dialect().name(schema)
             ))
             .map_err(|error| explain(&error))?;
-        let number = place_of(*number, held.loaded);
+        let number = place_of(number, held.loaded);
         place
-            .execute((number, start.cast_signed(), (end - start).cast_signed()))
+            .execute((
+                number,
+                start.cast_signed(),
+                (end - start).cast_signed(),
+                given,
+            ))
             .map_err(|error| explain(&error))?;
         self.job.add_rows(1);
         Ok(())
