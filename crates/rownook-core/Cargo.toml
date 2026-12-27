@@ -27,11 +27,13 @@ stringprep.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
+zip.workspace = true
 
 # Its library is called md5.
 [package.metadata.cargo-machete]

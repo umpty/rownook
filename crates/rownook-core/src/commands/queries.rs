@@ -1,10 +1,10 @@
 //! What somebody writes, and what comes back.
 
 use super::{Core, InWorkspace, Query, Running, Sheet, answer};
+use crate::dump::remarks;
 use crate::session::{Event, Limit, Outcome, Problem, Result, Session, Transaction};
 use crate::sql::classify::{self, Danger, Effect, classify};
 use crate::sql::lexer::{Token, tokens};
-use crate::sql::quote::Dialect;
 use crate::sql::split;
 use crate::store::Entry;
 use crate::value::{Column, Rows};
@@ -90,7 +90,7 @@ impl Core {
         let query = self.query(script.query)?;
         let dialect = match &*query.session.lock().await {
             Some((session, _)) => session.dialect(),
-            None => Dialect::new(query.workspace.connection.engine, false),
+            None => query.workspace.dialect(),
         };
         let text = &script.text;
         let mut statements = Vec::new();
@@ -180,7 +180,23 @@ impl Core {
             may_stop: meaning.effect == Effect::Read,
         };
         let started = Instant::now();
-        let (result, parts) = {
+        let copy = query.workspace.dump().cloned();
+        let schema_now = hold(&query.schema).clone().unwrap_or_default();
+        let defined = match copy.clone() {
+            Some(dump) => {
+                let statement = run.statement.clone();
+                tokio::task::spawn_blocking(move || dump.define(&statement, &schema_now))
+                    .await
+                    .map_err(Problem::refused)?
+            }
+            None => None,
+        };
+        let (result, parts) = if let Some(result) = defined {
+            match result {
+                Ok(outcome) => (Ok(()), vec![self.part(None, outcome)]),
+                Err(problem) => (Err(problem), Vec::new()),
+            }
+        } else {
             let _running = Running::new(&query.running, Arc::clone(&session));
             self.collect(&session, &run.statement, limit).await
         };
@@ -208,6 +224,7 @@ impl Core {
             "transaction": transaction,
             "schema": schema,
             "reconnected": is_new,
+            "remarks": copy.map(|dump| remarks(dump.engine, &run.statement)).unwrap_or_default(),
             "history": kept.err().map(|problem| problem.to_string()),
         }))
     }

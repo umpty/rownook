@@ -163,6 +163,28 @@ fn like(dialect: Dialect, name: &str, before: &str, value: &str, after: &str) ->
 /// What somebody typed, as a value that a column can be compared with.
 fn typed(dialect: Dialect, column: &TableColumn, value: &str) -> Result<String> {
     let trimmed = value.trim();
+    if dialect.copy_of.is_some() {
+        match column.kind {
+            // The type of the column in the copy decides how this is compared, and no digit is lost.
+            kind if kind.is_number() && (is_number(trimmed) || is_special(trimmed)) => {
+                return dialect.text(trimmed);
+            }
+            Kind::Bit if trimmed.bytes().all(|byte| matches!(byte, b'0' | b'1')) => {
+                return dialect.text(&format!("{trimmed:0>width$}", width = column.width()));
+            }
+            Kind::Boolean => {
+                return match trimmed.to_lowercase().as_str() {
+                    "true" | "t" | "1" => Ok("true".to_owned()),
+                    "false" | "f" | "0" => Ok("false".to_owned()),
+                    _ => Err(Problem::refused(format!(
+                        "{}: {trimmed} is not true or false",
+                        column.name
+                    ))),
+                };
+            }
+            _ => {}
+        }
+    }
     match column.kind {
         kind if kind.is_number() && dialect.engine == Engine::Postgres => {
             if is_number(trimmed) || is_special(trimmed) {

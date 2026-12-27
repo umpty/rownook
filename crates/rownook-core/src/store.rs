@@ -171,6 +171,10 @@ impl Store {
         Ok(Self { directory })
     }
 
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     fn path(&self, name: &str) -> PathBuf {
         self.directory.join(name)
     }

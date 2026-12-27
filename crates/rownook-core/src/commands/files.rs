@@ -6,7 +6,6 @@ use crate::import;
 use crate::job::Job;
 use crate::session::{Engine, Problem, Result};
 use crate::sql::classify::{Effect, classify};
-use crate::sql::quote::Dialect;
 use crate::text::Format;
 use crate::workspace::{Purpose, hold, is_answering};
 use serde::Deserialize;
@@ -106,6 +105,9 @@ impl Core {
 
     pub(super) async fn export(&self, wanted: Export) -> Result<Value> {
         let workspace = self.workspace(wanted.workspace)?;
+        if workspace.dump().is_some() {
+            return Err(Problem::refused("Save the file instead"));
+        }
         let out = Output::create(self.file(&wanted.file)?).await?;
         let session = workspace
             .session(Purpose::Queries, Some(&wanted.schema))
@@ -171,7 +173,7 @@ impl Core {
         path: PathBuf,
     ) -> Result<Value> {
         let query = self.query(id)?;
-        let dialect = Dialect::new(query.workspace.connection.engine, false);
+        let dialect = query.workspace.dialect();
         if classify(dialect, &statement).effect != Effect::Read {
             return Err(Problem::refused(
                 "Only a statement that changes nothing is run again",
@@ -204,6 +206,9 @@ impl Core {
         let workspace = self.workspace(wanted.workspace)?;
         if workspace.connection.read_only {
             return Err(Problem::refused("This connection is only for reading"));
+        }
+        if workspace.dump().is_some() && wanted.plan.is_none() {
+            return Err(Problem::refused("Statements are not run on a file"));
         }
         let path = self.file(&wanted.file)?;
         let purpose = if wanted.plan.is_some() {
