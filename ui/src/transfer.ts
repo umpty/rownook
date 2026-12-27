@@ -278,17 +278,21 @@ export async function exportTables(
       segments('Content', content, contents, (chosen) => {
         content = chosen;
       }),
-      check('Replace tables that exist', replace, (value) => {
-        replace = value;
-      }),
-      hasRoutines && only === undefined
-        ? check('Procedures and functions', routines, (value) => {
-            routines = value;
-          })
-        : undefined,
-      check('Compress', isPacked, (value) => {
-        isPacked = value;
-      }),
+      el(
+        'div',
+        { class: 'checks' },
+        check('Replace tables that exist', replace, (value) => {
+          replace = value;
+        }),
+        hasRoutines && only === undefined
+          ? check('Procedures and functions', routines, (value) => {
+              routines = value;
+            })
+          : undefined,
+        check('Compress', isPacked, (value) => {
+          isPacked = value;
+        }),
+      ),
     ],
     action: 'Export',
     accept: () => wanted.size > 0 || undefined,
