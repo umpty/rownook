@@ -18,7 +18,8 @@ case "$RUNNER_OS" in
     cat > "$RUNNER_TEMP/session" <<'SESSION'
 #!/usr/bin/env bash
 set -euo pipefail
-echo -n | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+# Without a password it makes no keyring to keep anything in.
+echo -n only-for-tests | gnome-keyring-daemon --unlock --components=secrets > /dev/null
 exec node live/drive.mjs /usr/bin/rownook WebKitWebDriver "$1"
 SESSION
     chmod +x "$RUNNER_TEMP/session"
@@ -39,6 +40,12 @@ SESSION
     version=$(MSYS_NO_PATHCONV=1 reg query "$key" /v pv | awk '/pv/ { print $3 }' | tr -d '\r')
     curl --fail --silent --show-error --location --output "$RUNNER_TEMP/driver.zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
     powershell -NoProfile -Command 'Expand-Archive -Force "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"'
+    "$program" --version
+    # Whether it starts at all is easier to see without the driver.
+    "$program" &
+    sleep 10
+    tasklist | grep -iE "rownook|webview2" || echo "it is not running"
+    taskkill //F //T //IM rownook.exe || true
     node live/drive.mjs "$program" "$RUNNER_TEMP/driver/msedgedriver.exe" "$out"
     ;;
   macOS)

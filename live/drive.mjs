@@ -1,6 +1,7 @@
 // Uses the installed program through the driver of its web view, and measures it.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeMany } from './many.mjs';
@@ -161,6 +162,28 @@ function holding(directory, word) {
     });
 }
 
+/** Stands where PostgreSQL would be, asks for the password, and tells what it got. */
+function nosy() {
+  const heard = [];
+  const server = createServer((socket) => {
+    socket.on('error', () => {});
+    socket.on('data', (data) => {
+      if (data.length === 8) {
+        socket.write('N');
+      } else if (data[0] === 0) {
+        socket.write(Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 3]));
+      } else {
+        heard.push(data.subarray(5, -1).toString());
+        const body = 'SFATAL\0C28000\0Mheard it\0\0';
+        const length = Buffer.alloc(4);
+        length.writeInt32BE(body.length + 4);
+        socket.end(Buffer.concat([Buffer.from('E'), length, Buffer.from(body)]));
+      }
+    });
+  });
+  return new Promise((done) => server.listen(0, '127.0.0.1', () => done({ server, heard })));
+}
+
 const scroll = `
   const done = arguments[arguments.length - 1];
   const step = arguments[0];
@@ -282,12 +305,15 @@ async function use() {
   await again.until('return document.querySelector(".side-item")?.textContent === "live"');
   await again.click('xpath', '//button[@aria-label="New connection"]');
   await again.type('Name', 'far');
-  await again.type('Port', '1');
+  const { server: other, heard } = await nosy();
+  await again.click('xpath', '//span[.="PostgreSQL"]');
+  await again.type('Port', String(other.address().port));
   await again.type('Password', secret);
   await again.button('Save');
   await again.until('return [...document.querySelectorAll(".side-item")].some((one) => one.textContent === "far")');
   await sleep(500);
-  check('has a place for passwords', (await again.run('return document.querySelector("dialog")?.textContent')) === null);
+  const trouble = await again.run('return document.querySelector("dialog")?.textContent');
+  check('has a place for passwords', trouble === null, trouble);
   await again.close();
   const places = isWindows
     ? [join(process.env.APPDATA, 'io.github.umpty.rownook'), join(process.env.LOCALAPPDATA, 'io.github.umpty.rownook')]
@@ -305,7 +331,8 @@ async function use() {
   await third.click('xpath', '//button[.="far"]');
   await third.button('Connect');
   const said = await third.until('return document.querySelector("dialog")?.textContent');
-  check('finds the password again', said.includes('Nothing listens'), said);
+  check('finds the password again', heard.length === 1 && heard[0] === secret, `${heard.length} asked for, ${said}`);
+  other.close();
   await third.picture('refused');
   await third.close();
 }

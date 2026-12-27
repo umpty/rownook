@@ -242,11 +242,20 @@ async fn works_with_the_programs_of_the_servers() {
             "{name}: ours"
         );
 
+        // Its own position in a history of changes makes a file fit for no other database of the same server.
+        let own: &[&str] = if is_maria {
+            &[]
+        } else {
+            &["--set-gtid-purged=OFF"]
+        };
         // Their file holds bytes that are no text at all.
         let theirs = directory.path().join("theirs.sql");
         std::fs::write(
             &theirs,
-            run(&[dump, "-uroot", "--routines", "rn_ours"], None),
+            run(
+                &[&[dump, "-uroot", "--routines"], own, &["rn_ours"]].concat(),
+                None,
+            ),
         )
         .unwrap();
         // MySQL 8.0 writes a zero with its sign and loses the sign when it reads that. So its own program says what
