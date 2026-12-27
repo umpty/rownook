@@ -734,6 +734,11 @@ async fn real_dumps_hold_what_was_changed() {
             .unwrap_or_else(|problem| panic!("{name}: {problem}"));
         let again = Opened::new("y.sql", &saved).await;
         assert_eq!(content(&again).await, content(&shop).await, "{name}");
+        if name.starts_with("pg_dump") {
+            // Otherwise the server would give the next row a number that is taken.
+            let text = String::from_utf8_lossy(&saved);
+            assert!(text.contains("setval('public.people_id_seq', 9, true)"), "{name}");
+        }
         // What was not touched is still there, line by line.
         let lines = |text: &[u8]| {
             text.split(|byte| *byte == b'\n')
