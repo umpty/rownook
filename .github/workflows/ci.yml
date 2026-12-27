@@ -33,6 +33,7 @@ jobs:
   servers:
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         images:
           - mysql:8.4 mariadb:11.8 postgres:18
@@ -60,7 +61,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
-        exclude: ${{ fromJSON(github.event_name == 'push' && '[{"os":"macos-latest"}]' || '[]') }}
+        # Workers with macOS are scarce, so only a release waits for one.
+        exclude: ${{ fromJSON(startsWith(github.event.pull_request.title, 'Release v') && '[]' || '[{"os":"macos-latest"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
