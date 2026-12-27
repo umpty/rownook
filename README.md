@@ -63,6 +63,18 @@ Values are shown as the server has them, with every digit. `NULL`, an empty text
 
 `UPDATE` and `DELETE` without a condition, `TRUNCATE` and `DROP` ask first and say how many rows it is about. A tab has a connection of its own, and shows when a transaction is open. Texts are saved while you write. In the history, statements with a password are kept without their texts.
 
+### SQL files
+
+Drop a `.sql` file on the window, or press Ctrl O. It opens as if it were a database, without a server: tables, structure, relations, filters, sorting, changes and queries. Files of MySQL, MariaDB, PostgreSQL and SQLite work, also packed as `.sql.gz` or `.zip`.
+
+- **The file stays as it is.** Changes are kept beside it, and **Save as** writes a new file, after you saw all of them. Every byte you did not change is the same there: comments, settings, views, triggers, routines and their order.
+- **Values stay exact**, and one that the server would refuse is refused here. So are rows that break a unique key or a relation.
+- **Queries run on a copy in SQLite.** Not every function of a server is there. When a statement uses something that can answer in another way than the server would, the result names it.
+- **Nothing in the file runs.** Views, triggers and routines are kept and not used. **Notes** says what the file has of that kind.
+- `CREATE TABLE` in a query adds a table, and the menu of a table drops it. The structure of a table that is there cannot be changed.
+
+The copy needs about as much room on the disk as the file, is readable by you only, and is gone when you close it. A file with a character set other than UTF-8 and latin1 shows such texts as bytes.
+
 ### Export and import
 
 The menu beside the name of the database exports and imports. A right click on a table does it for that table.

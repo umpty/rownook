@@ -19,6 +19,7 @@ It connects to nothing that was not asked for.
 | `wire/` | The protocols, encryption and signing in | `tunnel` |
 | `sql/` | Writing values into SQL, splitting a text, and what a statement would do | Nothing |
 | `catalog/`, `browse`, `edit` | Tables, pages of rows, and changes | `session`, `sql/` |
+| `dump/` | Files of SQL that are used as databases: reading them, the copy, and writing them again | `sql/`, `catalog/`, SQLite |
 | `export`, `import`, `csv`, `job` | Files out of a database and into one, how far they are, and stopping them | `session`, `catalog/`, `sql/` |
 | `store` | The files of the user | Nothing |
 | `crates/rownook` | Windows, menu, dialogs, clipboard, passwords, and the questions of `ssh` | The core, Tauri |
@@ -43,6 +44,8 @@ In the directory of the user, readable by its owner only. Each file has a versio
 | `history.jsonl` | The last 5,000 statements, one per line. In those that mention a password, texts are replaced |
 | `draft-<connection>.json` | The texts in open tabs |
 
+`copies/` holds the copies of SQL files that are open. Each has a directory with a lock. It is removed when the file is closed, and at the next start when the program ended without doing so.
+
 Passwords are in the store of the system under `io.github.umpty.rownook` and the number of the connection.
 
 ## Flows
@@ -56,6 +59,10 @@ Passwords are in the store of the system under `io.github.umpty.rownook` and the
 **Looking in a transaction.** PostgreSQL throws a whole transaction away when one of its statements fails or is stopped. A statement that only reads gets a savepoint there, so that a typing mistake costs nothing that was changed before.
 
 **Exporting and importing.** Both have a connection of their own. An export reads everything in one transaction with a consistent snapshot, writes beside the final place and renames at the end. The result of a query is the exception: it runs again in its tab, because variables and an open transaction are only there. An import reads the file in pieces, so its size does not matter.
+
+**SQL files.** `dump/read.rs` goes through the file once and finds statements, tables, keys and rows with their places. Rows go into files of SQLite, one for each schema: whole numbers as such, other numbers as text with an order of their own, so that no digit is lost. Triggers in the copy note which rows change, count on, and refuse what breaks a key, a relation or `NOT NULL`. A session with the copy may read and change rows, and nothing else.
+
+Saving goes through the file again. What was not changed is copied. A block with changed rows is taken apart, each changed row is read once more and compared cell by cell, and only the cells that differ are written, and read back at once. New rows go behind the last ones of their table. Then the whole new file is read and its rows are counted, before it gets its name. If the first file was changed in the meantime, nothing is saved.
 
 **Stopping.** A second connection says `KILL QUERY`, or sends the order of the protocol to PostgreSQL. If the server does not end the statement in five seconds, the connection is closed. In MySQL the order can arrive after the end of its statement, so the next one first sends a statement that does nothing and catches it.
 
@@ -72,6 +79,7 @@ Passwords are in the store of the system under `io.github.umpty.rownook` and the
 | Passwords | Files of the user | Other programs | Reading them | Only in the store of the system. The history holds no texts of such statements |
 | This machine | A server | The answers of a stranger | Asking for a file (`LOAD DATA LOCAL`), endless or broken packets | The file is refused. Lengths and counts are limited and checked before they are used |
 | This machine | Names and values | The page | Running as code | Text nodes, trusted types, a policy without inline code, no other address. One command, and no navigation |
+| This machine | A SQL file | Its statements | Running them, writing files, taking all memory | Nothing in it is run: it is only read, and what is known of it is built anew. No `ATTACH`, no `PRAGMA`. Memory holds one value at a time |
 | The eye of the user | Names and values | The page | Looking like something else | Signs for characters that cannot be seen or that turn the direction |
 | Files of the user | The page | One command | Reading or replacing a file that nobody chose | The page never names a file. The dialog gives it a word that stands for one |
 | This machine | A connection somebody else made | The arguments of `ssh` | An option in place of a host | Names that start with a dash are refused, and arguments are a list |

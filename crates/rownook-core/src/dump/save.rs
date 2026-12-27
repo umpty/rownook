@@ -65,7 +65,8 @@ impl Source {
 /// A file that gets its name once all of it is there.
 struct Part {
     path: PathBuf,
-    part: PathBuf,
+    /// What it is called until then.
+    draft: PathBuf,
     out: Option<Box<dyn Finish>>,
     last: u8,
     is_done: bool,
@@ -77,7 +78,8 @@ trait Finish: Write {
 
 impl Finish for BufWriter<File> {
     fn finish(self: Box<Self>) -> std::io::Result<File> {
-        self.into_inner().map_err(std::io::IntoInnerError::into_error)
+        self.into_inner()
+            .map_err(std::io::IntoInnerError::into_error)
     }
 }
 
@@ -96,12 +98,14 @@ impl Part {
     fn create(path: PathBuf) -> Result<Self> {
         let mut name = path.file_name().map_or_default(ToOwned::to_owned);
         name.push(".part");
-        let part = path.with_file_name(name);
+        let draft = path.with_file_name(name);
         let mut options = File::options();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let file = options.open(&part).map_err(|error| trouble(&part, error))?;
+        let file = options
+            .open(&draft)
+            .map_err(|error| trouble(&draft, error))?;
         let plain = BufWriter::with_capacity(1 << 18, file);
         let out: Box<dyn Finish> = if is_packed(&path) {
             Box::new(GzEncoder::new(plain, Compression::default()))
@@ -110,7 +114,7 @@ impl Part {
         };
         Ok(Self {
             path,
-            part,
+            draft,
             out: Some(out),
             last: b'\n',
             is_done: false,
@@ -120,7 +124,7 @@ impl Part {
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
         if let (Some(out), Some(last)) = (&mut self.out, bytes.last()) {
             out.write_all(bytes)
-                .map_err(|error| trouble(&self.part, error))?;
+                .map_err(|error| trouble(&self.draft, error))?;
             self.last = *last;
         }
         Ok(())
@@ -137,16 +141,16 @@ impl Part {
 
     fn close(&mut self) -> Result<()> {
         if let Some(out) = self.out.take() {
-            let file = out.finish().map_err(|error| trouble(&self.part, error))?;
+            let file = out.finish().map_err(|error| trouble(&self.draft, error))?;
             file.sync_all()
-                .map_err(|error| trouble(&self.part, error))?;
+                .map_err(|error| trouble(&self.draft, error))?;
         }
         Ok(())
     }
 
     fn name(&mut self) -> Result<u64> {
-        let size = std::fs::metadata(&self.part).map_or(0, |about| about.len());
-        std::fs::rename(&self.part, &self.path).map_err(|error| trouble(&self.path, error))?;
+        let size = std::fs::metadata(&self.draft).map_or(0, |about| about.len());
+        std::fs::rename(&self.draft, &self.path).map_err(|error| trouble(&self.path, error))?;
         self.is_done = true;
         Ok(size)
     }
@@ -156,7 +160,7 @@ impl Drop for Part {
     fn drop(&mut self) {
         self.out = None;
         if !self.is_done {
-            let _ = std::fs::remove_file(&self.part);
+            let _ = std::fs::remove_file(&self.draft);
         }
     }
 }
@@ -165,9 +169,13 @@ impl Drop for Part {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum What {
     /// A block of a table, with some of its rows.
-    Block { held: usize },
+    Block {
+        held: usize,
+    },
     /// The rows of a table that are new, behind what is there of it.
-    Added { held: usize },
+    Added {
+        held: usize,
+    },
     Text(Vec<u8>),
 }
 
@@ -209,10 +217,10 @@ impl Writer<'_> {
         let Some(block) = self.changes.block(held, start)? else {
             return Err(Problem::refused("The copy lost a part of the file"));
         };
-        let form = &self.changes.content.forms[block.form];
+        let written = &self.changes.content.forms[block.form];
         let fates = self.changes.fates(held, block.first, block.last)?;
         // The start of the statement waits for the first row that stays. Without one there is no statement.
-        let mut head = None;
+        let mut opening = None;
         let mut before = block.start;
         let mut next = block.first;
         while next <= block.last {
@@ -227,24 +235,25 @@ impl Writer<'_> {
                 let raw = self.source.read(at, end)?;
                 before = end;
                 if id == block.first {
-                    if form.is_copy {
-                        self.part.write(&gap)?;
+                    let start = std::mem::take(&mut gap);
+                    if written.is_copy {
+                        self.part.write(&start)?;
                     } else {
-                        head = Some(std::mem::take(&mut gap));
+                        opening = Some(start);
                     }
                 }
                 let fate = fates.binary_search_by_key(&id, |(id, _)| *id);
                 let row = match fate.map(|place| fates[place].1) {
                     Ok(Fate::Removed) => continue,
-                    Ok(Fate::Changed) => self.changes.changed(held, id, &raw, form)?.0,
+                    Ok(Fate::Changed) => self.changes.changed(held, id, &raw, written)?.0,
                     Err(_) => raw,
                 };
-                self.part.write(&head.take().unwrap_or(gap))?;
+                self.part.write(&opening.take().unwrap_or(gap))?;
                 self.part.write(&row)?;
             }
         }
         let tail = self.source.read(before, block.end)?;
-        if head.is_none() {
+        if opening.is_none() {
             self.part.write(&tail)?;
         }
         self.job.add_bytes(block.end - block.start);
@@ -262,15 +271,18 @@ impl Writer<'_> {
         let columns: Vec<usize> = (0..held.table().columns.len())
             .filter(|place| !held.table().columns[*place].generated)
             .collect();
-        let known = last.as_ref().map(|block| &self.changes.content.forms[block.form]);
-        let is_whole = known.is_some_and(|form| columns.iter().all(|place| form.columns.contains(place)));
-        let mut head = Vec::new();
+        let usual_form = last
+            .as_ref()
+            .map(|block| &self.changes.content.forms[block.form]);
+        let is_whole =
+            usual_form.is_some_and(|form| columns.iter().all(|place| form.columns.contains(place)));
+        let mut opening = Vec::new();
         let mut form = Form {
             columns,
             writing: usual(engine),
             is_copy: false,
         };
-        if let (Some(form_of_last), Some(block)) = (known, &last) {
+        if let (Some(form_of_last), Some(block)) = (usual_form, &last) {
             if form_of_last.is_copy && !is_whole {
                 return Err(Problem::refused(format!(
                     "{}: its rows in the file leave out a column, so none can be added",
@@ -282,12 +294,12 @@ impl Writer<'_> {
                 form = form_of_last.clone();
                 if !form.is_copy {
                     let (_, at, _) = self.changes.places(held, block.first, block.first)?[0];
-                    head = self.source.read(block.start, at)?;
+                    opening = self.source.read(block.start, at)?;
                 }
             }
         }
-        if head.is_empty() && !form.is_copy {
-            head = own_head(engine, held, &form);
+        if opening.is_empty() && !form.is_copy {
+            opening = own_head(engine, held, &form);
         }
         if !form.is_copy {
             self.part.end_line()?;
@@ -311,7 +323,7 @@ impl Writer<'_> {
                     self.part.write(b";\n")?;
                     length = 0;
                 }
-                self.part.write(if length == 0 { &head } else { b"," })?;
+                self.part.write(if length == 0 { &opening } else { b"," })?;
                 self.part.write(&row)?;
                 length += row.len();
             }
@@ -332,7 +344,11 @@ fn own_head(engine: Engine, held: &Held, form: &Form) -> Vec<u8> {
         .iter()
         .map(|place| dialect.name(&table.columns[*place].name))
         .collect();
-    let overriding = if table.columns.iter().any(|column| column.extra == "identity") {
+    let overriding = if table
+        .columns
+        .iter()
+        .any(|column| column.extra == "identity")
+    {
         " OVERRIDING SYSTEM VALUE"
     } else {
         ""
@@ -350,9 +366,14 @@ impl Dump {
     pub fn save(&self, path: PathBuf, job: &Job) -> Result<Saved> {
         let same = |one: &Path| one.canonicalize().ok();
         if same(&path).is_some() && same(&path) == same(&self.path) {
-            return Err(Problem::refused("The file that was opened stays as it is. Choose another name"));
+            return Err(Problem::refused(
+                "The file that was opened stays as it is. Choose another name",
+            ));
         }
-        if path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("zip")) {
+        if path
+            .extension()
+            .is_some_and(|ending| ending.eq_ignore_ascii_case("zip"))
+        {
             return Err(Problem::refused("Only .sql and .sql.gz can be written"));
         }
         let revision = self.revision();
@@ -387,7 +408,12 @@ impl Dump {
         writer.copy(writer.source.size)?;
         self.append(&mut writer)?;
         writer.part.close()?;
-        let rows = check(&writer.part.part, is_packed(&writer.part.path), &changes, job)?;
+        let rows = check(
+            &writer.part.draft,
+            is_packed(&writer.part.path),
+            &changes,
+            job,
+        )?;
         let bytes = writer.part.name()?;
         self.saved_at(revision);
         Ok(Saved { bytes, rows })
@@ -401,7 +427,12 @@ impl Dump {
             end,
             what: What::Text(Vec::new()),
         };
-        for held in changes.content.tables.iter().filter(|held| held.added.is_none()) {
+        for held in changes
+            .content
+            .tables
+            .iter()
+            .filter(|held| held.added.is_none())
+        {
             if held.is_left_out {
                 splices.extend(held.statements.iter().map(|(start, end)| cut(*start, *end)));
                 for (start, end, form) in changes.blocks(held)? {
@@ -473,8 +504,14 @@ impl Dump {
             let now: i64 = String::from_utf8_lossy(&digits).parse().unwrap_or(i64::MAX);
             let rest = source.read(counter.end, source.size.min(counter.end + 8))?;
             // With `false` the number itself comes next.
-            let is_next = String::from_utf8_lossy(&rest).replace([' ', ','], "").starts_with('f');
-            let wanted = if is_next { highest.saturating_add(1) } else { highest };
+            let is_next = String::from_utf8_lossy(&rest)
+                .replace([' ', ','], "")
+                .starts_with('f');
+            let wanted = if is_next {
+                highest.saturating_add(1)
+            } else {
+                highest
+            };
             if wanted > now {
                 splices.push(Splice {
                     start: counter.start,
@@ -503,7 +540,9 @@ impl Dump {
                 }
                 _ => String::new(),
             };
-            writer.part.write(format!("\n{place}{text};\n").as_bytes())?;
+            writer
+                .part
+                .write(format!("\n{place}{text};\n").as_bytes())?;
             if !writer.changes.added(held, 0)?.is_empty() {
                 writer.add(held)?;
             }
@@ -534,7 +573,10 @@ impl Count<'_> {
 
 impl Visitor for Count<'_> {
     fn table(&mut self, definition: Definition, _: u64, _: u64) -> Result<()> {
-        if self.place(&definition.table.schema, &definition.table.name).is_none() {
+        if self
+            .place(&definition.table.schema, &definition.table.name)
+            .is_none()
+        {
             self.tables.push(definition);
         }
         Ok(())
@@ -553,10 +595,18 @@ impl Visitor for Count<'_> {
     }
 
     fn find(&self, schema: &str, name: &str) -> Option<&Table> {
-        self.place(schema, name).map(|place| &self.tables[place].table)
+        self.place(schema, name)
+            .map(|place| &self.tables[place].table)
     }
 
-    fn row(&mut self, schema: &str, name: &str, _: &[usize], _: Vec<Stored>, _: (u64, u64)) -> Result<()> {
+    fn row(
+        &mut self,
+        schema: &str,
+        name: &str,
+        _: &[usize],
+        _: Vec<Stored>,
+        _: (u64, u64),
+    ) -> Result<()> {
         let key = (schema.to_owned(), name.to_owned());
         *self.rows.entry(key).or_default() += 1;
         Ok(())
@@ -613,7 +663,12 @@ fn check(path: &Path, is_packed: bool, changes: &Changes<'_>, job: &Job) -> Resu
     let schema = &changes.content.first_schema;
     Script::new(input, engine, schema).read(&mut count)?;
     let mut all = 0;
-    for held in changes.content.tables.iter().filter(|held| !held.is_dropped) {
+    for held in changes
+        .content
+        .tables
+        .iter()
+        .filter(|held| !held.is_dropped)
+    {
         let table = held.table();
         let key = (table.schema.clone(), table.name.clone());
         let written = count.rows.get(&key).copied().unwrap_or(0);

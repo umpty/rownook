@@ -752,3 +752,13 @@ progress {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.notes {
+  padding-inline-start: var(--space-4);
+  user-select: text;
+}
+
+.dropping {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-width));
+}

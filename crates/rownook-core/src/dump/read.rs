@@ -14,6 +14,9 @@ use std::io::Read;
 /// A definition is never this long, so the rest of a longer statement is not looked at.
 const LONGEST_DEFINITION: usize = 1 << 24;
 
+/// What a file can define beside tables.
+pub(super) const KINDS: [&str; 5] = ["view", "trigger", "procedure", "function", "event"];
+
 /// Where the rows of a statement stand, and how they are written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Block {
@@ -35,7 +38,14 @@ pub(super) trait Visitor {
     fn other(&mut self, kind: &str, schema: &str, name: &str) -> Result<()>;
     fn find(&self, schema: &str, name: &str) -> Option<&Table>;
     /// One row, by the block that comes with `end_of_rows`.
-    fn row(&mut self, schema: &str, name: &str, columns: &[usize], values: Vec<Stored>, at: (u64, u64)) -> Result<()>;
+    fn row(
+        &mut self,
+        schema: &str,
+        name: &str,
+        columns: &[usize],
+        values: Vec<Stored>,
+        at: (u64, u64),
+    ) -> Result<()>;
     fn end_of_rows(&mut self, schema: &str, name: &str, block: Block) -> Result<()>;
     /// A statement that makes no sense without the table.
     fn concerns(&mut self, schema: &str, name: &str, start: u64, end: u64) -> Result<()>;
@@ -63,11 +73,27 @@ pub(super) struct Script<R> {
 pub(super) fn engine_of(start: &[u8]) -> Engine {
     let text = String::from_utf8_lossy(&start[..start.len().min(1 << 16)]).to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
-    if has(&["-- postgresql database", "pg_catalog.", "\ncopy ", "-- rownook, postgresql", "\\restrict "]) {
+    if has(&[
+        "-- postgresql database",
+        "pg_catalog.",
+        "\ncopy ",
+        "-- rownook, postgresql",
+        "\\restrict ",
+    ]) {
         Engine::Postgres
-    } else if has(&["-- mariadb dump", "enable the sandbox mode", "-mariadb", "-- rownook, mariadb"]) {
+    } else if has(&[
+        "-- mariadb dump",
+        "enable the sandbox mode",
+        "-mariadb",
+        "-- rownook, mariadb",
+    ]) {
         Engine::MariaDb
-    } else if has(&["pragma foreign_keys", "begin transaction;", "sqlite_sequence", "-- rownook, sqlite"]) {
+    } else if has(&[
+        "pragma foreign_keys",
+        "begin transaction;",
+        "sqlite_sequence",
+        "-- rownook, sqlite",
+    ]) {
         Engine::Sqlite
     } else {
         Engine::MySql
@@ -209,7 +235,10 @@ impl<R: Read> Script<R> {
         if self.engine == Engine::Postgres && self.tokens.is_symbol(first, b'\\') {
             return self.tokens.line().map(drop);
         }
-        let word = self.tokens.text(first.start, first.end).to_ascii_uppercase();
+        let word = self
+            .tokens
+            .text(first.start, first.end)
+            .to_ascii_uppercase();
         match word.as_str() {
             "INSERT" | "REPLACE" => self.insert(start, to),
             "COPY" => self.copy(first, to),
@@ -301,6 +330,13 @@ impl<R: Read> Script<R> {
         }
         if reader.take("table") {
             return match reader.table(&self.schema) {
+                // Its own notes, which it makes by itself.
+                Some(definition)
+                    if self.engine == Engine::Sqlite
+                        && definition.table.name.starts_with("sqlite_") =>
+                {
+                    Ok(())
+                }
                 Some(definition) => to.table(definition, place.0, place.1),
                 None => {
                     let start: String = text.chars().take(60).collect();
@@ -316,14 +352,11 @@ impl<R: Read> Script<R> {
             }
             return Ok(());
         }
-        for kind in ["view", "trigger", "procedure", "function", "event"] {
-            if reader.go_behind(kind) {
-                reader.take("if not exists");
-                if let Some(name) = reader.table_name() {
-                    let (schema, name) = self.placed(name);
-                    to.other(kind, &schema, &name)?;
-                }
-                return Ok(());
+        if let Some(kind) = reader.first_of(&KINDS) {
+            reader.take("if not exists");
+            if let Some(name) = reader.table_name() {
+                let (schema, name) = self.placed(name);
+                to.other(kind, &schema, &name)?;
             }
         }
         Ok(())
@@ -344,7 +377,10 @@ impl<R: Read> Script<R> {
                     self.writing.charset = Charset::named(&name);
                 }
             }
-            if let Some((_, mode)) = lower.rsplit_once("sql_mode").filter(|(_, rest)| rest.trim_start().starts_with(['=', ':'])) {
+            if let Some((_, mode)) = lower
+                .rsplit_once("sql_mode")
+                .filter(|(_, rest)| rest.trim_start().starts_with(['=', ':']))
+            {
                 self.escapes_before = self.writing.escapes;
                 self.writing.escapes = !mode.contains("no_backslash_escapes");
             } else if lower.replace(' ', "").contains("sql_mode=@") && !lower.contains("@@") {
@@ -361,7 +397,11 @@ impl<R: Read> Script<R> {
             }
             if let Some((_, value)) = lower.split_once("search_path") {
                 let name = value.trim_matches([' ', '=', '\'', ';']);
-                let name = name.split(',').next().unwrap_or_default().trim_matches(['"', ' ']);
+                let name = name
+                    .split(',')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_matches(['"', ' ']);
                 if !name.is_empty() {
                     name.clone_into(&mut self.schema);
                 }
@@ -373,9 +413,17 @@ impl<R: Read> Script<R> {
     fn insert(&mut self, begin: u64, to: &mut impl Visitor) -> Result<()> {
         let mut mark = self.next()?;
         while mark.is_some_and(|mark| {
-            ["into", "ignore", "low_priority", "delayed", "high_priority", "or", "replace"]
-                .iter()
-                .any(|word| self.tokens.is(mark, word))
+            [
+                "into",
+                "ignore",
+                "low_priority",
+                "delayed",
+                "high_priority",
+                "or",
+                "replace",
+            ]
+            .iter()
+            .any(|word| self.tokens.is(mark, word))
         }) {
             mark = self.next()?;
         }
@@ -409,8 +457,16 @@ impl<R: Read> Script<R> {
                 return self.finish(mark).map(drop);
             }
             None => {
-                if name != "sqlite_sequence" {
-                    to.remark(format!("Rows for {name}, which has no definition in the file"))?;
+                if self.engine == Engine::Sqlite && name.starts_with("sqlite_") {
+                    if name != "sqlite_sequence" {
+                        to.remark(
+                            "A virtual table in the file, kept and not used here".to_owned(),
+                        )?;
+                    }
+                } else {
+                    to.remark(format!(
+                        "Rows for {name}, which has no definition in the file"
+                    ))?;
                 }
                 return self.finish(mark).map(drop);
             }
@@ -480,10 +536,14 @@ impl<R: Read> Script<R> {
             let mark = self
                 .next()?
                 .ok_or_else(|| Problem::refused("The file ends in the middle of a row"))?;
-            if depth == 0 && (self.tokens.is_symbol(mark, b',') || self.tokens.is_symbol(mark, b')')) {
+            if depth == 0
+                && (self.tokens.is_symbol(mark, b',') || self.tokens.is_symbol(mark, b')'))
+            {
                 let (kind, width) = kind.unwrap_or((Kind::Other, 0));
                 let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
-                    return Err(Problem::refused("A row of the file has a place without a value"));
+                    return Err(Problem::refused(
+                        "A row of the file has a place without a value",
+                    ));
                 };
                 let raw = Mark {
                     end: last.end,
@@ -493,7 +553,9 @@ impl<R: Read> Script<R> {
                     .iter()
                     .map(|mark| (mark.token, self.tokens.bytes(*mark)))
                     .collect();
-                let value = self.writing.read(kind, width, self.tokens.bytes(raw), &read);
+                let value = self
+                    .writing
+                    .read(kind, width, self.tokens.bytes(raw), &read);
                 return Ok((value, raw, mark));
             }
             if self.tokens.is_symbol(mark, b'(') {
@@ -501,7 +563,9 @@ impl<R: Read> Script<R> {
             } else if self.tokens.is_symbol(mark, b')') {
                 depth -= 1;
             } else if depth == 0 && self.tokens.is_symbol(mark, b';') {
-                return Err(Problem::refused("A statement of the file ends in the middle of a row"));
+                return Err(Problem::refused(
+                    "A statement of the file ends in the middle of a row",
+                ));
             }
             pieces.push(mark);
         }
@@ -659,15 +723,14 @@ pub(super) fn row_again(
 
 /// The table that a statement is about.
 fn target(word: &str, mut reader: Reader<'_>) -> Option<(Option<String>, String)> {
-    let is_table = match word {
-        "LOCK" => reader.take("lock tables") || reader.take("lock table"),
-        _ => {
-            reader.word();
-            for word in ["temporary", "unlogged"] {
-                reader.take(word);
-            }
-            reader.take("table")
+    let is_table = if word == "LOCK" {
+        reader.take("lock tables") || reader.take("lock table")
+    } else {
+        reader.word();
+        for word in ["temporary", "unlogged"] {
+            reader.take(word);
         }
+        reader.take("table")
     };
     if is_table {
         for words in ["if exists", "if not exists", "only"] {
@@ -688,7 +751,9 @@ fn target(word: &str, mut reader: Reader<'_>) -> Option<(Option<String>, String)
         .iter()
         .any(|kind| reader.take(kind) || reader.take(&format!("unique {kind}")));
     // Of a definer in front of a trigger the name can hold anything.
-    let is_bound = is_bound || matches!(word, "COMMENT" | "GRANT" | "REVOKE") || (word == "CREATE" && reader.go_behind("trigger"));
+    let is_bound = is_bound
+        || matches!(word, "COMMENT" | "GRANT" | "REVOKE")
+        || (word == "CREATE" && reader.go_behind("trigger"));
     if !is_bound || !reader.go_behind("on") {
         return None;
     }

@@ -118,6 +118,17 @@ impl<'a> Reader<'a> {
         false
     }
 
+    /// Goes behind the first of some words that stands outside of brackets.
+    pub(super) fn first_of<'b>(&mut self, words: &[&'b str]) -> Option<&'b str> {
+        while self.at < self.pieces.len() {
+            if let Some(found) = words.iter().find(|word| self.take(word)) {
+                return Some(found);
+            }
+            self.step();
+        }
+        None
+    }
+
     /// The word at this place, and goes behind it.
     pub(super) fn word(&mut self) -> String {
         let word = self.piece().map_or("", |piece| self.slice(piece));
@@ -315,20 +326,20 @@ impl<'a> Reader<'a> {
         }
         let primary = self.take("primary key");
         let unique = primary || self.take("unique");
+        // Elsewhere these words are names of columns like all others.
+        let is_mysql = self.dialect.engine.is_mysql();
         let special = ["fulltext", "spatial"]
             .into_iter()
-            .find(|word| self.take(word));
-        let is_key = self.take("key") || self.take("index");
+            .find(|word| is_mysql && self.take(word));
+        let is_key = is_mysql && (self.take("key") || self.take("index"));
         if !(unique || special.is_some() || is_key) {
             return None;
         }
         while !self.is_symbol("(") && !self.is_end_of_part() {
             if self.take("using") {
                 self.at += 1;
-            } else if let Some(found) = self.name() {
-                name = found;
             } else {
-                return None;
+                name = self.name()?;
             }
         }
         let (columns, shown) = self.list();
@@ -558,9 +569,9 @@ impl<'a> Reader<'a> {
             } else {
                 self.at = start;
                 if !is_name
-                    && ["check", "exclude", "period", "like", "constraint"]
+                    && ["check", "exclude using", "period for", "like", "constraint"]
                         .iter()
-                        .any(|word| self.is(word))
+                        .any(|words| self.take(words))
                 {
                     while !self.is_end_of_part() {
                         self.step();
@@ -735,7 +746,8 @@ impl Definition {
             Later::Counts(name, sequence) => {
                 if let Some(place) = self.table.column(&name) {
                     self.defaults[place] = Default::Count;
-                    self.sequences.extend(sequence.map(|sequence| (place, sequence)));
+                    self.sequences
+                        .extend(sequence.map(|sequence| (place, sequence)));
                 }
             }
             Later::Column(column, default) => {
@@ -832,8 +844,9 @@ fn length(whole: &str, word: &str, kind: Kind) -> Option<u64> {
         .and_then(|(_, rest)| rest.split([',', ')']).next());
     let said = inside.and_then(|digits| digits.trim().parse().ok());
     match (kind, word) {
-        (Kind::Bit, _) => said.or(Some(1)),
-        (Kind::Text | Kind::Binary, "char" | "binary" | "character") => said.or(Some(1)),
+        (Kind::Bit, _) | (Kind::Text | Kind::Binary, "char" | "binary" | "character") => {
+            said.or(Some(1))
+        }
         (Kind::Text | Kind::Binary, "tinytext" | "tinyblob") => Some(255),
         (Kind::Text | Kind::Binary, _) => said,
         _ => None,
@@ -932,7 +945,9 @@ mod tests {
             let mut reader = Reader::new(dialect, text);
             assert!(reader.take("alter table"));
             let (_, all) = reader.alter("shop").expect("a change");
-            all.into_iter().for_each(|one| found.add(one));
+            for one in all {
+                found.add(one);
+            }
         }
         assert_eq!(found.table.identity(), Some(vec![0]));
         assert_eq!((found.table.keys.len(), found.table.outgoing.len()), (2, 1));

@@ -26,7 +26,8 @@ type Where = {
   readonly schema: string;
   readonly engine: Engine;
   readonly environment: Environment;
-  readonly changed: () => void;
+  /** The text changed, or something ran. */
+  readonly changed: (hasRun: boolean) => void;
 };
 
 type Result = {
@@ -73,7 +74,7 @@ export class QueryView {
     this.editor = new Editor({
       text: content,
       engine: where.engine,
-      change: where.changed,
+      change: () => where.changed(false),
       run: (all) => void this.run(all),
     });
     this.element = el(
@@ -236,7 +237,7 @@ export class QueryView {
     } finally {
       this.#isRunning = false;
       this.#draw();
-      this.#where.changed();
+      this.#where.changed(true);
     }
   }
 
@@ -336,6 +337,7 @@ export class QueryView {
       part?.outcome.note || undefined,
       part && part.outcome.warnings > 0 ? `${part.outcome.warnings} warnings` : undefined,
       duration(answer.milliseconds),
+      answer.remarks.length > 0 ? `As SQLite does it: ${answer.remarks.join(', ')}` : undefined,
       answer.reconnected ? 'New connection: variables and temporary tables are gone' : undefined,
       answer.history === null ? undefined : `Not in the history: ${answer.history}`,
     ];

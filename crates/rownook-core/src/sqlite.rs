@@ -157,11 +157,11 @@ fn answer(connection: &Connection, copy: Option<&Dump>, job: &Job) -> Result<()>
             outcome.cut = true;
             break;
         }
-        for place in 0..width {
+        for (place, kind) in kinds.iter().enumerate() {
             match row.get_ref(place).map_err(|error| explain(&error))? {
                 ValueRef::Null => rows.push_tagged(Tag::Null, &[]),
                 // PostgreSQL has these words, and SQLite only numbers for them.
-                ValueRef::Integer(number @ (0 | 1)) if kinds[place] == Kind::Boolean => {
+                ValueRef::Integer(number @ (0 | 1)) if *kind == Kind::Boolean => {
                     rows.push_tagged(Tag::Plain, if number == 1 { b"true" } else { b"false" });
                 }
                 ValueRef::Integer(number) => {
@@ -236,7 +236,10 @@ impl Sqlite {
                     *hold(&known.running) = number;
                     let before = connection.total_changes();
                     let result = answer(&connection, dump.as_deref(), &job);
-                    if let Some(dump) = dump.as_ref().filter(|_| connection.total_changes() > before) {
+                    if let Some(dump) = dump
+                        .as_ref()
+                        .filter(|_| connection.total_changes() > before)
+                    {
                         dump.touch();
                     }
                     *hold(&known.running) = 0;

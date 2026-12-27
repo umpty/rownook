@@ -163,7 +163,7 @@ fn like(dialect: Dialect, name: &str, before: &str, value: &str, after: &str) ->
 /// What somebody typed, as a value that a column can be compared with.
 fn typed(dialect: Dialect, column: &TableColumn, value: &str) -> Result<String> {
     let trimmed = value.trim();
-    if dialect.copy_of.is_some() {
+    if dialect.stands_for().is_some() {
         match column.kind {
             // The type of the column in the copy decides how this is compared, and no digit is lost.
             kind if kind.is_number() && (is_number(trimmed) || is_special(trimmed)) => {

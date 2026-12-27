@@ -1,6 +1,6 @@
 import { call, nothing, Trouble, words } from './core.ts';
 import { ask, facts, tell } from './dialog.ts';
-import { button, el, fill } from './dom.ts';
+import { button, el, fill, keys } from './dom.ts';
 import { check, choose, field, segments, text } from './fields.ts';
 import { type Connection, connected, connection, newConnection, type Opened } from './model.ts';
 import { z } from './shape.ts';
@@ -97,13 +97,15 @@ export class Connections {
   readonly #list = el('ul', { class: 'side-list' });
   readonly #form = el('form', { class: 'connection' });
   readonly #opened: (opened: Opened) => void;
+  readonly #openFile: () => void;
   #all: readonly Connection[] = [];
   #now: Connection = newConnection;
   #password: string | undefined;
   #isBusy = false;
 
-  constructor(opened: (opened: Opened) => void) {
+  constructor(opened: (opened: Opened) => void, openFile: () => void) {
     this.#opened = opened;
+    this.#openFile = openFile;
     this.element = el(
       'main',
       { class: 'split' },
@@ -114,6 +116,12 @@ export class Connections {
           'div',
           { class: 'side-head' },
           el('h1', {}, 'Connections'),
+          button('Open .sql file', () => this.#openFile(), {
+            icon: 'open',
+            kind: 'plain',
+            isBare: true,
+            keys: keys('O'),
+          }),
           button('New connection', () => this.#choose(newConnection), {
             icon: 'add',
             kind: 'plain',

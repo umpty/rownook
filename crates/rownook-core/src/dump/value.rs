@@ -115,6 +115,31 @@ fn unquoted(token: &[u8], escapes: bool, engine: Engine) -> Vec<u8> {
     value
 }
 
+/// What `unistr` of `SQLite` makes of a text: `\\` is one backslash, and the others name a letter by its number.
+fn with_numbers(text: &[u8]) -> Option<Vec<u8>> {
+    let mut rest = std::str::from_utf8(text).ok()?;
+    let mut value = String::with_capacity(rest.len());
+    while let Some((before, after)) = rest.split_once('\\') {
+        value.push_str(before);
+        let (skip, length) = match after.as_bytes().first()? {
+            b'\\' => {
+                value.push('\\');
+                rest = &after[1..];
+                continue;
+            }
+            b'u' => (1, 4),
+            b'U' => (1, 8),
+            b'+' => (1, 6),
+            _ => (0, 4),
+        };
+        let digits = after.get(skip..skip + length)?;
+        value.push(char::from_u32(u32::from_str_radix(digits, 16).ok()?)?);
+        rest = &after[skip + length..];
+    }
+    value.push_str(rest);
+    Some(value.into_bytes())
+}
+
 /// Escapes of `PostgreSQL` that name a character by its number are too many to follow here.
 fn has_numbers(token: &[u8]) -> bool {
     token
@@ -124,6 +149,9 @@ fn has_numbers(token: &[u8]) -> bool {
 
 impl Writing {
     fn text(self, bytes: Vec<u8>, kind: Kind) -> Stored {
+        if self.engine == Engine::Sqlite {
+            return Stored::Text(bytes);
+        }
         if matches!(kind, Kind::Binary | Kind::Spatial) {
             return Stored::Bytes(bytes);
         }
@@ -154,7 +182,13 @@ impl Writing {
     }
 
     /// Reads one value from its pieces, which stand in `raw` as a whole.
-    pub(super) fn read(self, kind: Kind, width: usize, raw: &[u8], pieces: &[(Token, &[u8])]) -> Stored {
+    pub(super) fn read(
+        self,
+        kind: Kind,
+        width: usize,
+        raw: &[u8],
+        pieces: &[(Token, &[u8])],
+    ) -> Stored {
         let is_bytes = matches!(kind, Kind::Binary | Kind::Spatial | Kind::Text | Kind::Json);
         let as_bits = |bytes: &[u8]| Stored::Text(bits(bytes, width).into_bytes());
         let whole = |digits: &[u8]| std::str::from_utf8(digits).ok().and_then(unhex);
@@ -175,6 +209,23 @@ impl Writing {
                 (Token::Symbol, sign @ (b"-" | b"+")),
                 (Token::Number, digits),
             ] if !digits.starts_with(b"0x") => Some(self.number(kind, &[*sign, *digits].concat())),
+            [sign @ .., (Token::Word, word)]
+                if self.engine == Engine::Sqlite && word.eq_ignore_ascii_case(b"inf") =>
+            {
+                match sign {
+                    [] => Some(Stored::Real(f64::INFINITY)),
+                    [(Token::Symbol, b"-")] => Some(Stored::Real(f64::NEG_INFINITY)),
+                    _ => None,
+                }
+            }
+            [
+                (Token::Word, word),
+                (Token::Symbol, b"("),
+                (Token::Text, text),
+                (Token::Symbol, b")"),
+            ] if self.engine == Engine::Sqlite && word.eq_ignore_ascii_case(b"unistr") => {
+                with_numbers(&unquoted(text, false, self.engine)).map(Stored::Text)
+            }
             [(Token::Text, text)] => self.quoted(kind, width, text),
             [(Token::Word, word), (Token::Text, text)] if word.eq_ignore_ascii_case(b"_binary") => {
                 let bytes = unquoted(text, self.escapes, self.engine);
@@ -253,7 +304,9 @@ impl Writing {
         let text = match value {
             Stored::Null => return Ok(b"NULL".to_vec()),
             Stored::Integer(number) => return Ok(number.to_string().into_bytes()),
-            Stored::Real(number) => return Ok(crate::sql::quote::real(&crate::sqlite::real(*number)).into_bytes()),
+            Stored::Real(number) => {
+                return Ok(crate::sql::quote::real(&crate::sqlite::real(*number)).into_bytes());
+            }
             Stored::Expression(raw) => return Ok(raw.clone()),
             Stored::Bytes(bytes) => {
                 return Ok(match self.engine {

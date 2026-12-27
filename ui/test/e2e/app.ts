@@ -103,7 +103,7 @@ export async function connect(page: Page, file: string, environment = 'None'): P
 }
 
 export async function openTable(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+  await page.getByRole('navigation').getByTitle(name, { exact: true }).click();
   await expect(
     page.getByRole('grid', { name, exact: true }).getByRole('gridcell').first(),
   ).not.toBeEmpty();

@@ -11,27 +11,28 @@ use crate::sql::quote::{is_number, is_special};
 use crate::value::{Kind, unhex};
 
 /// The smallest and largest number of a type.
-fn range(engine: Engine, type_name: &str) -> Option<(i128, i128)> {
+fn range(type_name: &str) -> Option<(i128, i128)> {
     let lower = type_name.to_lowercase();
     let word: String = lower
         .chars()
         .take_while(char::is_ascii_alphanumeric)
         .collect();
-    let bits = match (engine, word.as_str()) {
-        (Engine::Sqlite, _) => 64,
-        (_, "tinyint" | "bool" | "boolean") => 8,
-        (_, "smallint" | "int2" | "smallserial") => 16,
-        (_, "mediumint") => 24,
-        (_, "int" | "integer" | "int4" | "serial") => 32,
-        (_, "bigint" | "int8" | "bigserial") => 64,
+    let bits = match word.as_str() {
+        "tinyint" | "bool" | "boolean" => 8,
+        "smallint" | "int2" | "smallserial" => 16,
+        "mediumint" => 24,
+        "int" | "integer" | "int4" | "serial" => 32,
+        "bigint" | "int8" | "bigserial" => 64,
         _ => return None,
     };
     let half = 1i128 << (bits - 1);
-    Some(if lower.contains("unsigned") || lower.contains("zerofill") {
-        (0, 2 * half - 1)
-    } else {
-        (-half, half - 1)
-    })
+    Some(
+        if lower.contains("unsigned") || lower.contains("zerofill") {
+            (0, 2 * half - 1)
+        } else {
+            (-half, half - 1)
+        },
+    )
 }
 
 /// How many digits fit in front of the point and behind it.
@@ -53,7 +54,7 @@ fn number(engine: Engine, column: &TableColumn, text: &str) -> Result<(), &'stat
     match column.kind {
         Kind::Integer => {
             let whole: i128 = text.parse().map_err(|_| "not a whole number")?;
-            match range(engine, &column.type_name) {
+            match range(&column.type_name) {
                 Some((least, most)) if !(least..=most).contains(&whole) => {
                     Err("the number does not fit")
                 }
@@ -87,7 +88,9 @@ fn is_date(text: &str, engine: Engine) -> bool {
     let mut parts = text.splitn(3, '-');
     let mut part = |length: usize| {
         let part = parts.next().filter(|part| part.len() == length)?;
-        part.bytes().all(|byte| byte.is_ascii_digit()).then(|| part.parse::<u32>().ok())?
+        part.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| part.parse::<u32>().ok())?
     };
     let (Some(year), Some(month), Some(day)) = (part(4), part(2), part(2)) else {
         return false;
@@ -111,7 +114,8 @@ fn is_time(text: &str, most_hours: u32) -> bool {
     let parts: Vec<Option<u32>> = clock
         .split(':')
         .map(|part| {
-            let is_plain = (2..=3).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit());
+            let is_plain =
+                (2..=3).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit());
             is_plain.then(|| part.parse().ok())?
         })
         .collect();
@@ -141,7 +145,13 @@ fn fits(engine: Engine, column: &TableColumn, text: &str) -> Result<(), String> 
     if engine == Engine::Postgres && is_moment && (is_special(text) || text.ends_with(" BC")) {
         return Ok(());
     }
-    let bad = |is_good: bool, what: &str| if is_good { Ok(()) } else { Err(what.to_owned()) };
+    let bad = |is_good: bool, what: &str| {
+        if is_good {
+            Ok(())
+        } else {
+            Err(what.to_owned())
+        }
+    };
     match column.kind {
         kind if kind.is_number() => number(engine, column, text).map_err(str::to_owned),
         Kind::Bit => bad(
@@ -173,7 +183,11 @@ fn fits(engine: Engine, column: &TableColumn, text: &str) -> Result<(), String> 
         }
         Kind::Date => bad(is_date(text, engine), "not a date such as 2024-12-31"),
         Kind::DateTime | Kind::Timestamp => {
-            let bare = if engine == Engine::Postgres { without_zone(text) } else { text };
+            let bare = if engine == Engine::Postgres {
+                without_zone(text)
+            } else {
+                text
+            };
             let (date, time) = bare.split_once([' ', 'T']).unwrap_or((bare, "00:00"));
             bad(
                 is_date(date, engine) && is_time(time, 23),
@@ -181,8 +195,15 @@ fn fits(engine: Engine, column: &TableColumn, text: &str) -> Result<(), String> 
             )
         }
         Kind::Time => {
-            let bare = if is_mysql { text.trim_start_matches('-') } else { without_zone(text) };
-            bad(is_time(bare, if is_mysql { 838 } else { 23 }), "not a time such as 23:59:59")
+            let bare = if is_mysql {
+                text.trim_start_matches('-')
+            } else {
+                without_zone(text)
+            };
+            bad(
+                is_time(bare, if is_mysql { 838 } else { 23 }),
+                "not a time such as 23:59:59",
+            )
         }
         _ => Ok(()),
     }
@@ -197,7 +218,9 @@ pub(super) fn check(engine: Engine, column: &TableColumn, value: &Stored) -> Res
         Stored::Null if column.nullable => return Ok(()),
         Stored::Null => return Err("cannot be NULL".to_owned()),
         Stored::Bytes(bytes) => {
-            let is_long = column.length.is_some_and(|length| bytes.len() as u64 > length);
+            let is_long = column
+                .length
+                .is_some_and(|length| bytes.len() as u64 > length);
             return match column.kind {
                 Kind::Binary if is_long => Err("too long".to_owned()),
                 Kind::Binary | Kind::Spatial | Kind::Text => Ok(()),
@@ -205,7 +228,11 @@ pub(super) fn check(engine: Engine, column: &TableColumn, value: &Stored) -> Res
             };
         }
         Stored::Integer(number) if column.kind == Kind::Boolean => {
-            return if matches!(number, 0 | 1) { Ok(()) } else { Err("true or false".to_owned()) };
+            return if matches!(number, 0 | 1) {
+                Ok(())
+            } else {
+                Err("true or false".to_owned())
+            };
         }
         Stored::Integer(number) => number.to_string(),
         Stored::Real(number) => crate::sqlite::real(*number),
@@ -228,7 +255,9 @@ pub(crate) fn literal(engine: Engine, column: &TableColumn, input: &Input) -> Re
             _ if column.counts => refuse("leave it empty in a new row to count on"),
             Default::Now => Ok(now(engine, column).to_owned()),
             Default::Value(text) => match value_of(engine, column, &text) {
-                Stored::Expression(_) => refuse("only a server can work out what goes there by itself"),
+                Stored::Expression(_) => {
+                    refuse("only a server can work out what goes there by itself")
+                }
                 value => value.sql(),
             },
             Default::Missing if column.nullable => Ok("NULL".to_owned()),
@@ -244,7 +273,10 @@ pub(crate) fn literal(engine: Engine, column: &TableColumn, input: &Input) -> Re
                 literal(engine, column, &Input::Text(text))
             }
             Some(bytes) => {
-                if column.length.is_some_and(|length| bytes.len() as u64 > length) {
+                if column
+                    .length
+                    .is_some_and(|length| bytes.len() as u64 > length)
+                {
                     return refuse("too long");
                 }
                 Ok(dialect().bytes(&bytes))
@@ -285,7 +317,13 @@ mod tests {
             (my, Kind::Integer, "tinyint", "127", true),
             (my, Kind::Integer, "tinyint", "128", false),
             (my, Kind::Integer, "tinyint unsigned", "255", true),
-            (my, Kind::Integer, "bigint unsigned", "18446744073709551615", true),
+            (
+                my,
+                Kind::Integer,
+                "bigint unsigned",
+                "18446744073709551615",
+                true,
+            ),
             (my, Kind::Integer, "bigint", "9223372036854775808", false),
             (my, Kind::Integer, "int", "1.5", false),
             (my, Kind::Integer, "int", "1 OR 1", false),
@@ -301,10 +339,22 @@ mod tests {
             (my, Kind::Date, "date", "2024-02-29", true),
             (my, Kind::Date, "date", "2023-02-29", false),
             (pg, Kind::Date, "date", "0000-00-00", false),
-            (my, Kind::DateTime, "datetime", "2024-01-01 10:00:00.5", true),
+            (
+                my,
+                Kind::DateTime,
+                "datetime",
+                "2024-01-01 10:00:00.5",
+                true,
+            ),
             (my, Kind::DateTime, "datetime", "2024-01-01 24:00:00", false),
             (my, Kind::DateTime, "datetime", "tomorrow", false),
-            (pg, Kind::Timestamp, "timestamptz", "2024-01-01 10:00:00+02:30", true),
+            (
+                pg,
+                Kind::Timestamp,
+                "timestamptz",
+                "2024-01-01 10:00:00+02:30",
+                true,
+            ),
             (my, Kind::Time, "time", "-838:59:59", true),
             (pg, Kind::Time, "time", "24:30:00", false),
             (pg, Kind::Boolean, "boolean", "true", true),
@@ -340,6 +390,9 @@ mod tests {
         text.default = Some("uuid()".to_owned());
         assert!(literal(Engine::MySql, &text, &Input::Default).is_err());
         text.default = Some("'x'".to_owned());
-        assert_eq!(literal(Engine::MySql, &text, &Input::Default).as_deref(), Ok("'x'"));
+        assert_eq!(
+            literal(Engine::MySql, &text, &Input::Default).as_deref(),
+            Ok("'x'")
+        );
     }
 }

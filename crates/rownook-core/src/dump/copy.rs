@@ -207,7 +207,9 @@ impl Dump {
 
     pub fn table(&self, schema: &str, name: &str) -> Result<Table> {
         let content = hold(&self.content);
-        let held = content.find(schema, name).ok_or_else(|| missing(schema, name))?;
+        let held = content
+            .find(schema, name)
+            .ok_or_else(|| missing(schema, name))?;
         let mut table = held.table().clone();
         for (column, default) in table.columns.iter_mut().zip(&held.definition.defaults) {
             column.counts = *default == Default::Count;
@@ -276,7 +278,9 @@ impl Dump {
 
 impl Content {
     pub(super) fn find(&self, schema: &str, name: &str) -> Option<&Held> {
-        let is_free = self.last.is_some_and(|writing| writing.engine == Engine::Sqlite);
+        let is_free = self
+            .last
+            .is_some_and(|writing| writing.engine == Engine::Sqlite);
         self.tables.iter().rev().find(|held| {
             let table = held.table();
             !held.is_dropped
@@ -291,6 +295,7 @@ fn teach(connection: &Connection) -> rusqlite::Result<()> {
     connection.create_collation("decimal", collate::decimal)?;
     connection.create_collation("time", collate::time)?;
     connection.create_collation("folded", collate::folded)?;
+    connection.create_collation("padded", collate::padded)?;
     connection.create_scalar_function(
         "rownook_unknown_default",
         1,
@@ -343,7 +348,8 @@ pub(super) fn attach_one(connection: &Connection, schema: &Schema) -> rusqlite::
 }
 
 fn may(context: &AuthContext<'_>) -> bool {
-    let is_own = |name: &str| name.starts_with(OWN) || name.to_ascii_lowercase().starts_with("sqlite_");
+    let is_own =
+        |name: &str| name.starts_with(OWN) || name.to_ascii_lowercase().starts_with("sqlite_");
     match context.action {
         AuthAction::Select
         | AuthAction::Read { .. }

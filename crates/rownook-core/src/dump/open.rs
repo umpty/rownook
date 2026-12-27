@@ -32,7 +32,10 @@ impl Private {
         let trouble = |error| Problem::refused(format!("{}: {error}", parent.display()));
         std::fs::create_dir_all(parent).map_err(trouble)?;
         let random: [u8; 8] = crate::wire::auth::random()?;
-        let path = parent.join(format!("{START}{}", crate::value::hex(&random).to_lowercase()));
+        let path = parent.join(format!(
+            "{START}{}",
+            crate::value::hex(&random).to_lowercase()
+        ));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -86,7 +89,8 @@ impl<R: Read> Read for Counted<'_, R> {
 
 /// Unpacks into the directory, where the rows can be read again by their place.
 fn unpack(mut from: impl Read, to: &Path, job: &Job) -> Result<()> {
-    let trouble = |error: std::io::Error| Problem::refused(format!("The file cannot be unpacked: {error}"));
+    let trouble =
+        |error: std::io::Error| Problem::refused(format!("The file cannot be unpacked: {error}"));
     let mut out = File::create(to).map_err(trouble)?;
     let mut piece = vec![0; PIECE];
     loop {
@@ -101,7 +105,9 @@ fn unpack(mut from: impl Read, to: &Path, job: &Job) -> Result<()> {
 
 /// The one file of statements in an archive.
 fn unzip(file: File, to: &Path, job: &Job) -> Result<()> {
-    let trouble = |error: zip::result::ZipError| Problem::refused(format!("The archive cannot be read: {error}"));
+    let trouble = |error: zip::result::ZipError| {
+        Problem::refused(format!("The archive cannot be read: {error}"))
+    };
     let mut archive = zip::ZipArchive::new(BufReader::new(file)).map_err(trouble)?;
     let names: Vec<String> = archive
         .file_names()
@@ -119,7 +125,10 @@ fn unzip(file: File, to: &Path, job: &Job) -> Result<()> {
         return Err(Problem::refused(if names.is_empty() {
             "The archive holds no .sql file".to_owned()
         } else {
-            format!("The archive holds {} .sql files. Unpack it and open one", names.len())
+            format!(
+                "The archive holds {} .sql files. Unpack it and open one",
+                names.len()
+            )
         }));
     };
     let entry = archive.by_name(name).map_err(trouble)?;
@@ -137,7 +146,9 @@ fn plain(path: &Path, directory: &Path, job: &Job) -> Result<PathBuf> {
         .and_then(|file| file.take(16).read_to_end(&mut start))
         .map_err(trouble)?;
     if start.starts_with(b"SQLite format 3\0") {
-        return Err(Problem::refused("This is a file of SQLite and no dump. Open it with a connection"));
+        return Err(Problem::refused(
+            "This is a file of SQLite and no dump. Open it with a connection",
+        ));
     }
     if start.starts_with(b"PGDMP") {
         return Err(Problem::refused(
@@ -145,7 +156,9 @@ fn plain(path: &Path, directory: &Path, job: &Job) -> Result<PathBuf> {
         ));
     }
     if start.starts_with(&[0xFF, 0xFE]) || start.starts_with(&[0xFE, 0xFF]) {
-        return Err(Problem::refused("The file is in UTF-16. Save it as UTF-8 first"));
+        return Err(Problem::refused(
+            "The file is in UTF-16. Save it as UTF-8 first",
+        ));
     }
     let unpacked = directory.join("unpacked.sql");
     let file = File::open(path).map_err(trouble)?;

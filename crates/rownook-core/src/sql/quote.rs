@@ -25,6 +25,11 @@ impl Dialect {
         }
     }
 
+    /// The server whose rules hold here, although `SQLite` holds the rows.
+    pub fn stands_for(self) -> Option<Engine> {
+        self.copy_of.filter(|engine| *engine != Engine::Sqlite)
+    }
+
     /// A name of a table, column or schema.
     pub fn name(self, name: &str) -> String {
         if self.engine.is_mysql() {
@@ -79,7 +84,9 @@ impl Dialect {
         };
         let text = std::str::from_utf8(cell).ok();
         match (tag, kind, text) {
-            (Tag::Plain, Kind::Boolean, Some(text @ ("true" | "false"))) if self.copy_of.is_some() => {
+            (Tag::Plain, Kind::Boolean, Some(text @ ("true" | "false")))
+                if self.copy_of.is_some() =>
+            {
                 Ok(text.to_owned())
             }
             (Tag::Integer | Tag::Real, _, Some(text)) => Ok(real(text)),

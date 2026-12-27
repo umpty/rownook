@@ -36,6 +36,8 @@ type Where = {
   readonly schema: string;
   readonly table: string;
   readonly environment: Environment;
+  /** Changes go to the copy of a file first. */
+  readonly isCopy: boolean;
   /** What is typed and not saved is more or less than before. */
   readonly touched: () => void;
   /** Opens another table with the rows that match. */
@@ -749,7 +751,7 @@ export class RowsView {
     const input = { sheet: this.#sheet, changes };
     try {
       const wanted = await call('plan', input, plan);
-      if (!(await review(wanted, this.#where.environment === 'production'))) {
+      if (!(await review(wanted, this.#where.environment === 'production', this.#where.isCopy))) {
         return;
       }
       this.#say('Saving', true);

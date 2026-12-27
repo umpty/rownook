@@ -102,7 +102,7 @@ pub(crate) fn literal(
     if column.generated {
         return refuse("the server computes this column");
     }
-    if let Some(engine) = dialect.copy_of {
+    if let Some(engine) = dialect.stands_for() {
         return dump::literal(engine, column, input);
     }
     match input {

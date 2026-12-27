@@ -4,7 +4,7 @@ use super::copy::{
     BLOCKS, CHANGED, Content, Counter, Form, Held, MOST_ROWS, PLACES, Schema, attach_one, dialect,
 };
 use super::define::{Default, Definition, Later, default_of};
-use super::read::{Block, Visitor};
+use super::read::{Block, KINDS, Visitor};
 use super::value::{Charset, Stored, Writing};
 use crate::catalog::{Relation, Table, TableColumn};
 use crate::job::Job;
@@ -95,7 +95,12 @@ fn type_in_copy(engine: Engine, column: &TableColumn) -> (&'static str, Option<&
             let is_exact = ["_bin", "_cs", "binary"]
                 .iter()
                 .any(|end| collation.ends_with(end));
-            ("TEXT", (!is_exact).then_some("folded"))
+            let order = if collation.contains("_0900_") {
+                "folded"
+            } else {
+                "padded"
+            };
+            ("TEXT", (!is_exact).then_some(order))
         }
         _ => ("TEXT", None),
     }
@@ -312,7 +317,10 @@ fn follow(watch: &mut Watch<'_>, relation: &Relation) -> Result<()> {
         pairs.iter().map(each).collect::<Vec<_>>().join(between)
     };
     let is_there = join(&|(column, _)| format!("NEW.{column} IS NOT NULL"), " AND ");
-    let is_match = join(&|(column, other)| format!("{other} = NEW.{column}"), " AND ");
+    let is_match = join(
+        &|(column, other)| format!("{other} = NEW.{column}"),
+        " AND ",
+    );
     let orphan = refuse(
         &format!(
             "There is no row in {} for this one in {}",
@@ -324,7 +332,10 @@ fn follow(watch: &mut Watch<'_>, relation: &Relation) -> Result<()> {
     watch.add(&format!("INSERT ON {own}"), std::slice::from_ref(&orphan))?;
     watch.add(&format!("UPDATE OF {columns} ON {own}"), &[orphan])?;
 
-    let children = join(&|(column, other)| format!("{column} = OLD.{other}"), " AND ");
+    let children = join(
+        &|(column, other)| format!("{column} = OLD.{other}"),
+        " AND ",
+    );
     let used = refuse(
         &format!("Rows in {} refer to this one", relation.table),
         &format!("EXISTS (SELECT 1 FROM {own} WHERE {children})"),
@@ -345,7 +356,10 @@ fn follow(watch: &mut Watch<'_>, relation: &Relation) -> Result<()> {
         _ => used,
     };
     let keys = join(&|(_, other)| other.clone(), ", ");
-    let differs = join(&|(_, other)| format!("OLD.{other} IS NOT NEW.{other}"), " OR ");
+    let differs = join(
+        &|(_, other)| format!("OLD.{other} IS NOT NEW.{other}"),
+        " OR ",
+    );
     watch.add(
         &format!("UPDATE OF {keys} ON {other} WHEN {differs}"),
         &[changed],
@@ -391,7 +405,11 @@ pub(super) fn index(connection: &Connection, held: &mut Held) -> Result<Vec<Stri
     }
     for relation in &table.outgoing {
         let columns: Vec<&String> = relation.columns.iter().collect();
-        if !columns.is_empty() && columns.iter().all(|name| table.columns.iter().any(|column| column.name == **name)) {
+        if !columns.is_empty()
+            && columns
+                .iter()
+                .all(|name| table.columns.iter().any(|column| column.name == **name))
+        {
             add("", &columns).map_err(|error| explain(&error))?;
         }
     }
@@ -445,6 +463,8 @@ pub(super) struct Loader<'a> {
     /// What names a table before the table is there.
     early: HashMap<(String, String), Vec<(u64, u64)>>,
     highest: HashMap<usize, i64>,
+    /// The columns that a server computes and whose values are in the file.
+    computed: BTreeSet<(usize, usize)>,
     others: BTreeSet<(String, String)>,
     remarks: BTreeMap<String, u64>,
     expressions: BTreeMap<String, u64>,
@@ -478,6 +498,7 @@ impl<'a> Loader<'a> {
             first: 0,
             early: HashMap::new(),
             highest: HashMap::new(),
+            computed: BTreeSet::new(),
             others: BTreeSet::new(),
             remarks: BTreeMap::new(),
             expressions: BTreeMap::new(),
@@ -492,7 +513,12 @@ impl<'a> Loader<'a> {
     }
 
     fn add_schema(&mut self, name: &str) -> Result<()> {
-        if self.content.schemas.iter().any(|schema| schema.name == name) {
+        if self
+            .content
+            .schemas
+            .iter()
+            .any(|schema| schema.name == name)
+        {
             return Ok(());
         }
         if self.content.schemas.len() >= MOST_SCHEMAS {
@@ -500,8 +526,12 @@ impl<'a> Loader<'a> {
                 "The file holds more than {MOST_SCHEMAS} databases or schemas"
             )));
         }
-        if name.eq_ignore_ascii_case("temp") || (name != "main" && name.eq_ignore_ascii_case("main")) {
-            return Err(Problem::refused(format!("A schema called {name} cannot be opened here")));
+        if name.eq_ignore_ascii_case("temp")
+            || (name != "main" && name.eq_ignore_ascii_case("main"))
+        {
+            return Err(Problem::refused(format!(
+                "A schema called {name} cannot be opened here"
+            )));
         }
         let schema = Schema {
             name: name.to_owned(),
@@ -549,7 +579,12 @@ impl<'a> Loader<'a> {
             self.run(&format!("PRAGMA {name}.journal_mode = MEMORY"))?;
         }
         complete(&mut self.content.tables);
-        for held in self.content.tables.iter_mut().filter(|held| !held.is_dropped) {
+        for held in self
+            .content
+            .tables
+            .iter_mut()
+            .filter(|held| !held.is_dropped)
+        {
             self.job.check()?;
             for remark in index(&self.connection, held)? {
                 self.remarks.insert(remark, 1);
@@ -558,8 +593,15 @@ impl<'a> Loader<'a> {
         for held in self.content.tables.iter().filter(|held| !held.is_dropped) {
             self.job.check()?;
             watch(&self.connection, held, &self.content.tables)?;
-            for column in held.table().columns.iter().filter(|column| column.generated) {
-                let remark = format!("{}.{}: only a server computes it", held.table().name, column.name);
+            for (place, column) in held.table().columns.iter().enumerate() {
+                if !column.generated || self.computed.contains(&(held.number, place)) {
+                    continue;
+                }
+                let remark = format!(
+                    "{}.{}: only a server computes it",
+                    held.table().name,
+                    column.name
+                );
                 self.remarks.insert(remark, 1);
             }
         }
@@ -568,8 +610,12 @@ impl<'a> Loader<'a> {
             self.run(&format!("PRAGMA {name}.journal_mode = WAL"))?;
         }
         let mut remarks = Vec::new();
-        for kind in ["view", "trigger", "procedure", "function", "event"] {
-            let count = self.others.iter().filter(|(other, _)| other == kind).count();
+        for kind in KINDS {
+            let count = self
+                .others
+                .iter()
+                .filter(|(other, _)| other == kind)
+                .count();
             if count > 0 {
                 remarks.push(format!(
                     "{} in the file, kept and not used here",
@@ -609,15 +655,15 @@ pub(super) fn quicken(connection: &Connection, schema: &str) -> Result<()> {
 
 impl Visitor for Loader<'_> {
     fn table(&mut self, definition: Definition, start: u64, end: u64) -> Result<()> {
-        let (schema, name) = (definition.table.schema.clone(), definition.table.name.clone());
+        let (schema, name) = (
+            definition.table.schema.clone(),
+            definition.table.name.clone(),
+        );
         if self.content.find(&schema, &name).is_some() {
             return self.remark(format!("{name} is defined more than once"));
         }
         self.add_schema(&schema)?;
-        let mut statements = self
-            .early
-            .remove(&(schema, name))
-            .unwrap_or_default();
+        let mut statements = self.early.remove(&(schema, name)).unwrap_or_default();
         statements.push((start, end));
         let held = Held {
             number: self.content.tables.len(),
@@ -657,7 +703,12 @@ impl Visitor for Loader<'_> {
 
     fn other(&mut self, kind: &str, schema: &str, name: &str) -> Result<()> {
         // Older programs write a table first to hold the place of a view.
-        if kind == "view" && self.content.find(schema, name).is_some_and(|held| held.loaded == 0) {
+        if kind == "view"
+            && self
+                .content
+                .find(schema, name)
+                .is_some_and(|held| held.loaded == 0)
+        {
             self.drop_table(schema, name)?;
         }
         self.others
@@ -688,7 +739,11 @@ impl Visitor for Loader<'_> {
                 .ok_or_else(|| Problem::refused("The rows have no table"))?;
             let table = held.table();
             let mut names = vec![held.row_number()?.to_owned()];
-            names.extend(columns.iter().map(|place| dialect().name(&table.columns[*place].name)));
+            names.extend(
+                columns
+                    .iter()
+                    .map(|place| dialect().name(&table.columns[*place].name)),
+            );
             let marks = vec!["?"; names.len()];
             let statement = format!(
                 "INSERT INTO {} ({}) VALUES ({})",
@@ -710,6 +765,14 @@ impl Visitor for Loader<'_> {
         let mut cells = vec![Stored::Integer(held.loaded)];
         for (place, value) in columns.iter().zip(values) {
             let column = &held.definition.table.columns[*place];
+            if column.generated {
+                // `DEFAULT` stands where no value is.
+                if matches!(value, Stored::Expression(_)) {
+                    cells.push(Stored::Null);
+                    continue;
+                }
+                self.computed.insert((*number, *place));
+            }
             if matches!(value, Stored::Expression(_)) {
                 let name = format!("{}.{}", held.definition.table.name, column.name);
                 *self.expressions.entry(name).or_default() += 1;
@@ -826,8 +889,7 @@ pub(super) fn place_of(table: usize, row: i64) -> i64 {
 
 /// Reads what `CREATE TABLE` says, for a table that is added here.
 pub(super) fn default_text(engine: Engine, column: &TableColumn) -> Default {
-    column
-        .default
-        .as_deref()
-        .map_or(Default::Missing, |text| default_of(Dialect::new(engine, false), text))
+    column.default.as_deref().map_or(Default::Missing, |text| {
+        default_of(Dialect::new(engine, false), text)
+    })
 }

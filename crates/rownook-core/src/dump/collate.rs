@@ -1,6 +1,8 @@
 //! How the copy orders and compares what it holds as text, so that no digit has to be given up for it.
 
 use std::cmp::Ordering;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 /// A number, taken apart: its sign, where its first digit stands, and its digits without zeros around them.
 struct Number<'a> {
@@ -28,7 +30,10 @@ fn parse(text: &str) -> Option<Number<'_>> {
     };
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let is_digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
-    if mantissa.len() < 1 + usize::from(mantissa.contains('.')) || !is_digits(whole) || !is_digits(fraction) {
+    if mantissa.len() < 1 + usize::from(mantissa.contains('.'))
+        || !is_digits(whole)
+        || !is_digits(fraction)
+    {
         return None;
     }
     let whole = whole.trim_start_matches('0').as_bytes();
@@ -122,15 +127,25 @@ pub(super) fn time(left: &str, right: &str) -> Ordering {
     if one.0 { order.reverse() } else { order }
 }
 
-/// Text where large and small letters are the same.
+/// The letters without accents and in one size.
+fn plain(text: &str) -> impl Iterator<Item = char> {
+    text.nfd()
+        .filter(|letter| !is_combining_mark(*letter))
+        .flat_map(char::to_lowercase)
+}
+
+/// Text where large and small letters are the same, with accents and without.
 pub(super) fn folded(left: &str, right: &str) -> Ordering {
     if left.is_ascii() && right.is_ascii() {
         let small = |byte: u8| byte.to_ascii_lowercase();
         return left.bytes().map(small).cmp(right.bytes().map(small));
     }
-    left.chars()
-        .flat_map(char::to_lowercase)
-        .cmp(right.chars().flat_map(char::to_lowercase))
+    plain(left).cmp(plain(right))
+}
+
+/// The same, and spaces at the end do not count. Most orders of `MySQL` are like that.
+pub(super) fn padded(left: &str, right: &str) -> Ordering {
+    folded(left.trim_end_matches(' '), right.trim_end_matches(' '))
 }
 
 #[cfg(test)]
@@ -141,30 +156,75 @@ mod tests {
     #[test]
     fn numbers_go_by_their_value() {
         let ordered = [
-            "-Infinity", "-1e300", "-18446744073709551616", "-10", "-9.5", "-0.001", "0", "1e-5", "0.0001", "0.1",
-            "0.10000000000000000000000001", "2", "10", "10.5", "100", "9007199254740993", "9007199254740994",
-            "18446744073709551615", "1.5e20", "1e300", "Infinity", "NaN", "abc",
+            "-Infinity",
+            "-1e300",
+            "-18446744073709551616",
+            "-10",
+            "-9.5",
+            "-0.001",
+            "0",
+            "1e-5",
+            "0.0001",
+            "0.1",
+            "0.10000000000000000000000001",
+            "2",
+            "10",
+            "10.5",
+            "100",
+            "9007199254740993",
+            "9007199254740994",
+            "18446744073709551615",
+            "1.5e20",
+            "1e300",
+            "Infinity",
+            "NaN",
+            "abc",
         ];
         for (place, one) in ordered.iter().enumerate() {
             for (other_place, other) in ordered.iter().enumerate() {
-                assert_eq!(decimal(one, other), place.cmp(&other_place), "{one} {other}");
+                assert_eq!(
+                    decimal(one, other),
+                    place.cmp(&other_place),
+                    "{one} {other}"
+                );
             }
         }
-        for (one, other) in [("1.50", "1.5"), ("-0", "0.000"), ("100", "1e2"), ("0.05", "5E-2"), ("007", "7"), ("1200", "1.2e3")] {
+        for (one, other) in [
+            ("1.50", "1.5"),
+            ("-0", "0.000"),
+            ("100", "1e2"),
+            ("0.05", "5E-2"),
+            ("007", "7"),
+            ("1200", "1.2e3"),
+        ] {
             assert_eq!(decimal(one, other), Ordering::Equal, "{one} {other}");
         }
     }
 
     #[test]
     fn times_go_below_zero_and_beyond_a_day() {
-        let ordered = ["-838:59:59", "-10:00:00", "-01:00:00", "00:00:00", "09:00:00", "23:59:59.5", "100:00:00"];
+        let ordered = [
+            "-838:59:59",
+            "-10:00:00",
+            "-01:00:00",
+            "00:00:00",
+            "09:00:00",
+            "23:59:59.5",
+            "100:00:00",
+        ];
         assert!(ordered.is_sorted_by(|one, other| time(one, other) == Ordering::Less));
     }
 
     #[test]
     fn letters_of_both_sizes_are_equal() {
-        assert_eq!(folded("Stra\u{df}e \u{c9}", "stra\u{df}e \u{e9}"), Ordering::Equal);
+        assert_eq!(
+            folded("Stra\u{df}e \u{c9}", "stra\u{df}e \u{e9}"),
+            Ordering::Equal
+        );
         assert_eq!(folded("a", "B"), Ordering::Less);
+        assert_eq!(folded("caf\u{e9}", "CAFE"), Ordering::Equal);
+        assert_eq!(folded("a ", "a"), Ordering::Greater);
+        assert_eq!(padded("a ", "A"), Ordering::Equal);
     }
 
     proptest! {
@@ -175,8 +235,8 @@ mod tests {
 
         /// An index is lost when an order is not one.
         #[test]
-        fn every_order_is_one(texts in prop::collection::vec("[-+0-9.eE:aNn]{0,6}", 3)) {
-            for order in [decimal, time, folded] {
+        fn every_order_is_one(texts in prop::collection::vec("[-+0-9.eE:aN \u{e9}]{0,6}", 3)) {
+            for order in [decimal, time, folded, padded] {
                 let [a, b, c] = &texts[..] else { unreachable!() };
                 prop_assert_eq!(order(a, b), order(b, a).reverse());
                 if order(a, b).is_le() && order(b, c).is_le() {

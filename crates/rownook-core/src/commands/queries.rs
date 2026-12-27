@@ -191,6 +191,10 @@ impl Core {
             }
             None => None,
         };
+        let differs = match &copy {
+            Some(dump) if defined.is_none() => remarks(dump.engine, &run.statement),
+            _ => Vec::new(),
+        };
         let (result, parts) = if let Some(result) = defined {
             match result {
                 Ok(outcome) => (Ok(()), vec![self.part(None, outcome)]),
@@ -205,7 +209,7 @@ impl Core {
             *hold(&query.schema) = session.current_schema().await.unwrap_or_default();
         }
         let schema = hold(&query.schema).clone();
-        let kept = self.store.remember(&Entry {
+        let entry = Entry {
             at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |time| time.as_secs()),
@@ -214,7 +218,13 @@ impl Core {
             statement: classify::without_secrets(dialect, &run.statement),
             milliseconds,
             problem: result.as_ref().err().map(ToString::to_string),
-        });
+        };
+        // Nothing of a file stays behind.
+        let kept = if copy.is_none() {
+            self.store.remember(&entry)
+        } else {
+            Ok(())
+        };
         let transaction = session.transaction();
         *slot = Some((session, Instant::now()));
         Ok(json!({
@@ -224,7 +234,7 @@ impl Core {
             "transaction": transaction,
             "schema": schema,
             "reconnected": is_new,
-            "remarks": copy.map(|dump| remarks(dump.engine, &run.statement)).unwrap_or_default(),
+            "remarks": differs,
             "history": kept.err().map(|problem| problem.to_string()),
         }))
     }

@@ -80,6 +80,9 @@ fn place(row: &Row<'_>, column: usize) -> rusqlite::Result<usize> {
     Ok(usize::try_from(number).unwrap_or(usize::MAX))
 }
 
+/// New values, by the place of their column.
+type Cells = Vec<(usize, Stored)>;
+
 fn stored(value: ValueRef<'_>) -> Stored {
     match value {
         ValueRef::Null => Stored::Null,
@@ -158,7 +161,12 @@ impl<'a> Changes<'a> {
     }
 
     /// Where rows stand in the file, up to a number of them at once.
-    pub(super) fn places(&self, held: &Held, first: i64, last: i64) -> Result<Vec<(i64, u64, u64)>> {
+    pub(super) fn places(
+        &self,
+        held: &Held,
+        first: i64,
+        last: i64,
+    ) -> Result<Vec<(i64, u64, u64)>> {
         let base = place_of(held.number, 0);
         self.ask(
             &format!(
@@ -255,7 +263,10 @@ impl<'a> Changes<'a> {
 
     pub(super) fn last_block(&self, held: &Held) -> Result<Option<u64>> {
         let found = self.ask(
-            &format!("SELECT MAX(start) FROM {} WHERE held = ?1", Self::own(held, BLOCKS)),
+            &format!(
+                "SELECT MAX(start) FROM {} WHERE held = ?1",
+                Self::own(held, BLOCKS)
+            ),
             [held.id()],
             |row| row.get::<_, Option<i64>>(0),
         )?;
@@ -340,27 +351,44 @@ impl<'a> Changes<'a> {
                 .map_err(|error| explain(&error))
         };
         run(&format!("DELETE FROM {scratch}"), &[])?;
-        run(&format!("INSERT INTO {scratch} ({names}) VALUES ({marks})"), &values)?;
+        run(
+            &format!("INSERT INTO {scratch} ({names}) VALUES ({marks})"),
+            &values,
+        )?;
         self.values(&format!("SELECT {names} FROM {scratch}"), [])?
             .ok_or_else(|| Problem::refused("The copy lost a row"))
     }
 
     /// Writes a value and reads it back, so that nothing gets lost on the way.
-    fn cell(&self, held: &Held, column: &TableColumn, value: &Stored, writing: Writing, is_copy: bool) -> Result<Vec<u8>> {
+    fn cell(
+        &self,
+        held: &Held,
+        column: &TableColumn,
+        value: &Stored,
+        writing: Writing,
+        is_copy: bool,
+    ) -> Result<Vec<u8>> {
         let engine = self.dump.engine;
-        let trouble = |what: &str| Problem::refused(format!("{}.{}: {what}", held.table().name, column.name));
+        let trouble =
+            |what: &str| Problem::refused(format!("{}.{}: {what}", held.table().name, column.name));
         typed::check(engine, column, value).map_err(|what| trouble(&what))?;
         let wanted = for_file(engine, column, value);
         if is_copy {
-            let field = writing.write_field(column.kind, &wanted).map_err(|problem| trouble(&problem.to_string()))?;
-            let read = writing.read_field(column.kind, &field).for_copy(column.kind);
+            let field = writing
+                .write_field(column.kind, &wanted)
+                .map_err(|problem| trouble(&problem.to_string()))?;
+            let read = writing
+                .read_field(column.kind, &field)
+                .for_copy(column.kind);
             return if is_same(&read, value) {
                 Ok(field)
             } else {
                 Err(trouble("this value cannot be written"))
             };
         }
-        let raw = writing.write(column.kind, &wanted).map_err(|problem| trouble(&problem.to_string()))?;
+        let raw = writing
+            .write(column.kind, &wanted)
+            .map_err(|problem| trouble(&problem.to_string()))?;
         let row = [b"(", raw.as_slice(), b")"].concat();
         let read = row_again(&row, writing, &[(column.kind, column.width())], false)?;
         match read.into_iter().next() {
@@ -372,7 +400,13 @@ impl<'a> Changes<'a> {
     }
 
     /// A row of the file with what was changed in it, and which columns that are.
-    pub(super) fn changed(&self, held: &Held, id: i64, raw: &[u8], form: &Form) -> Result<(Vec<u8>, Vec<(usize, Stored)>)> {
+    pub(super) fn changed(
+        &self,
+        held: &Held,
+        id: i64,
+        raw: &[u8],
+        form: &Form,
+    ) -> Result<(Vec<u8>, Cells)> {
         let all = &held.table().columns;
         let kinds: Vec<(Kind, usize)> = form
             .columns
@@ -441,7 +475,11 @@ impl<'a> Changes<'a> {
             .iter()
             .map(|place| {
                 let column = &table.columns[*place];
-                format!("{} = {}", self.name(&column.name), self.shown(column, &values[*place]))
+                format!(
+                    "{} = {}",
+                    self.name(&column.name),
+                    self.shown(column, &values[*place])
+                )
             })
             .collect();
         parts.join(" AND ")
@@ -455,10 +493,13 @@ impl<'a> Changes<'a> {
         let engine = self.dump.engine;
         usual(engine)
             .write(column.kind, &for_file(engine, column, value))
-            .map_or_else(|_| "?".to_owned(), |raw| String::from_utf8_lossy(&raw).into_owned())
+            .map_or_else(
+                |_| "?".to_owned(),
+                |raw| String::from_utf8_lossy(&raw).into_owned(),
+            )
     }
 
-    fn all_values(&self, held: &Held, raw: &[u8], form: &Form) -> Result<Vec<Stored>> {
+    fn all_values(held: &Held, raw: &[u8], form: &Form) -> Result<Vec<Stored>> {
         let all = &held.table().columns;
         let kinds: Vec<(Kind, usize)> = form
             .columns
@@ -512,8 +553,10 @@ impl Count<'_, '_> {
                 let raw = source.read(at, end)?;
                 if fate == Fate::Removed {
                     self.counts.removed += 1;
-                    let row = changes.pointer(held, id, &changes.all_values(held, &raw, form)?);
-                    self.show(Verb::Delete, row, |table, row| format!("DELETE FROM {table} WHERE {row}"));
+                    let row = changes.pointer(held, id, &Changes::all_values(held, &raw, form)?);
+                    self.show(Verb::Delete, row, |table, row| {
+                        format!("DELETE FROM {table} WHERE {row}")
+                    });
                     continue;
                 }
                 let (_, cells) = changes.changed(held, id, &raw, form)?;
@@ -521,12 +564,16 @@ impl Count<'_, '_> {
                     continue;
                 }
                 self.counts.changed += 1;
-                let row = changes.pointer(held, id, &changes.all_values(held, &raw, form)?);
+                let row = changes.pointer(held, id, &Changes::all_values(held, &raw, form)?);
                 let sets: Vec<String> = cells
                     .iter()
                     .map(|(place, value)| {
                         let column = &all[*place];
-                        format!("{} = {}", changes.name(&column.name), changes.shown(column, value))
+                        format!(
+                            "{} = {}",
+                            changes.name(&column.name),
+                            changes.shown(column, value)
+                        )
                     })
                     .collect();
                 self.show(Verb::Update, row, |table, row| {
@@ -560,14 +607,21 @@ impl Count<'_, '_> {
                     continue;
                 }
                 let now = changes.current(held, id)?;
-                let names: Vec<String> = columns.iter().map(|(_, column)| changes.name(&column.name)).collect();
+                let names: Vec<String> = columns
+                    .iter()
+                    .map(|(_, column)| changes.name(&column.name))
+                    .collect();
                 let values: Vec<String> = columns
                     .iter()
                     .map(|(place, column)| changes.shown(column, &now[*place]))
                     .collect();
                 let row = changes.pointer(held, id, &now);
                 self.show(Verb::Insert, row, |table, _| {
-                    format!("INSERT INTO {table} ({}) VALUES ({})", names.join(", "), values.join(", "))
+                    format!(
+                        "INSERT INTO {table} ({}) VALUES ({})",
+                        names.join(", "),
+                        values.join(", ")
+                    )
                 });
             }
         }

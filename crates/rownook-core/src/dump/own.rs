@@ -13,7 +13,7 @@ use rusqlite::Connection;
 
 impl Dump {
     /// Carries out a statement that adds or drops a table. `None` when it is about something else.
-    pub(crate) fn define(&self, statement: &str, schema: &str) -> Option<Result<Outcome>> {
+    pub fn define(&self, statement: &str, schema: &str) -> Option<Result<Outcome>> {
         let dialect = Dialect::new(self.engine, false);
         let mut reader = Reader::new(dialect, statement);
         let result = if reader.take("create table") {
@@ -28,7 +28,9 @@ impl Dump {
                         done => done,
                     }
                 }
-                _ => Err(Problem::refused("One table at a time, with nothing behind its name")),
+                _ => Err(Problem::refused(
+                    "One table at a time, with nothing behind its name",
+                )),
             }
         } else {
             let word = reader.word();
@@ -53,17 +55,30 @@ impl Dump {
         let takes_rows = tokens(dialect, statement)
             .iter()
             .any(|piece| piece.is(statement, "select") || piece.is(statement, "like"));
-        let definition = if takes_rows { None } else { reader.table(schema) };
+        let definition = if takes_rows {
+            None
+        } else {
+            reader.table(schema)
+        };
         let definition = definition.ok_or_else(|| {
             Problem::refused("Only a definition with columns in brackets can be added")
         })?;
         let mut content = hold(&self.content).clone();
-        let place = (definition.table.schema.clone(), definition.table.name.clone());
+        let place = (
+            definition.table.schema.clone(),
+            definition.table.name.clone(),
+        );
         if content.find(&place.0, &place.1).is_some() {
-            return Err(Problem::refused(format!("There is a table {} already", place.1)));
+            return Err(Problem::refused(format!(
+                "There is a table {} already",
+                place.1
+            )));
         }
         if !content.schemas.iter().any(|schema| schema.name == place.0) {
-            return Err(Problem::refused(format!("There is no schema {} in the file", place.0)));
+            return Err(Problem::refused(format!(
+                "There is no schema {} in the file",
+                place.0
+            )));
         }
         let number = content.tables.len();
         content.tables.push(Held {
@@ -93,7 +108,9 @@ impl Dump {
     pub fn drop_table(&self, schema: &str, name: &str) -> Result<()> {
         let (number, table) = {
             let content = hold(&self.content);
-            let held = content.find(schema, name).ok_or_else(|| missing(schema, name))?;
+            let held = content
+                .find(schema, name)
+                .ok_or_else(|| missing(schema, name))?;
             let user = content.tables.iter().find(|other| {
                 !other.is_dropped
                     && other.number != held.number
