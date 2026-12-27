@@ -249,15 +249,17 @@ async fn works_with_the_programs_of_the_servers() {
             run(&[dump, "-uroot", "--routines", "rn_ours"], None),
         )
         .unwrap();
+        // MySQL 8.0 writes a zero with its sign and loses the sign when it reads that. So its own program says what
+        // the file means, and not the database that it came from.
+        fresh(&maker, "rn_program", &[]).await;
+        run(&[client, "-uroot", "rn_program"], Some(&theirs));
+        let expected = picture(&session(&name, "rn_program").await, "rn_program").await;
         fresh(&maker, "rn_theirs", &[]).await;
         import::sql(&session(&name, "rn_theirs").await, theirs, Arc::default())
             .await
             .unwrap();
-        assert_eq!(
-            picture(&session(&name, "rn_theirs").await, "rn_theirs").await,
-            expected,
-            "{name}: theirs"
-        );
+        let found = picture(&session(&name, "rn_theirs").await, "rn_theirs").await;
+        assert_eq!(found, expected, "{name}: theirs");
     }
 }
 

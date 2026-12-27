@@ -96,7 +96,10 @@ export async function connect(page: Page, file: string, environment = 'None'): P
   await page.getByLabel('File').fill(file);
   await page.getByText(environment, { exact: true }).click();
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('navigation', { name: 'Tables' })).toBeVisible();
+  // The first tab comes when the tables are there.
+  await expect(
+    page.getByRole('list', { name: 'Open' }).getByRole('listitem').first(),
+  ).toBeVisible();
 }
 
 export async function openTable(page: Page, name: string): Promise<void> {

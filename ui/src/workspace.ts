@@ -189,8 +189,14 @@ export class Workspace {
   async start(): Promise<void> {
     await this.load();
     const drafts = await call('drafts', { id: this.#draftId }, z.array(z.string())).catch(() => []);
+    // Somebody quick has opened something by now, and that stays in front.
+    const chosen = this.#now;
     for (const draft of drafts.filter((one) => one.trim() !== '')) {
       this.openQuery(draft);
+    }
+    if (chosen) {
+      this.#show(chosen);
+      return;
     }
     if (this.#open.length === 0) {
       this.openQuery();

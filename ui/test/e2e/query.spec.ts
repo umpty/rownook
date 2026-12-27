@@ -1,4 +1,4 @@
-import { cells, connect, expect, expectAccessible, test, write } from './app.ts';
+import { cells, connect, expect, expectAccessible, openTable, test, write } from './app.ts';
 
 const shop = `
   CREATE TABLE a (id INTEGER PRIMARY KEY, n TEXT);
@@ -60,7 +60,9 @@ test('a statement without an end is stopped', async ({ page, app }) => {
     page,
     'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT COUNT(*) FROM c;',
   );
+  const sent = page.waitForRequest(/\/call\/run$/);
   await page.keyboard.press('ControlOrMeta+Enter');
+  await sent;
   await page.getByRole('button', { name: 'Stop' }).click();
   await expect(page.getByRole('alert')).toContainText('Stopped');
   await write(page, 'SELECT 5;');
@@ -118,4 +120,26 @@ test('names of tables and columns are completed', async ({ page, app }) => {
   await expect(page.locator('.cm-content:visible')).toHaveText('SELECT * FROM customers');
   await page.locator('.cm-content:visible').pressSequentially(' WHERE customers.bir');
   await expect(page.getByRole('option', { name: 'birthday' })).toBeVisible();
+});
+
+test('texts that come back late cover nothing', async ({ page, app }) => {
+  const file = app.database(shop);
+  await page.getByText('SQLite', { exact: true }).click();
+  await page.getByLabel('File').fill(file);
+  await page.getByLabel('Name').fill('shop');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('button', { name: 'shop' })).toBeVisible();
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await write(page, "SELECT 'mine';");
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  await page.route(/\/call\/drafts$/, async (route) => {
+    await promise;
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await openTable(page, 'a');
+  resolve();
+  await expect(page.getByRole('button', { name: 'Query 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('grid', { name: 'a' })).toBeVisible();
 });
