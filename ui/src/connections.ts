@@ -1,4 +1,4 @@
-import { call, nothing, Trouble } from './core.ts';
+import { call, nothing, Trouble, words } from './core.ts';
 import { ask, facts, tell } from './dialog.ts';
 import { button, el, fill } from './dom.ts';
 import { check, choose, field, segments, text } from './fields.ts';
@@ -434,7 +434,7 @@ export class Connections {
       }
       return true;
     } catch (error) {
-      await tell('Not saved', el('p', {}, error instanceof Error ? error.message : String(error)));
+      await tell('Not saved', el('p', {}, words(error)));
       return false;
     }
   }
@@ -467,7 +467,7 @@ export class Connections {
     try {
       opened = await connect(this.#now, this.#password);
     } catch (error) {
-      trouble = error instanceof Error ? error.message : String(error);
+      trouble = words(error);
     }
     this.#isBusy = false;
     this.#drawForm();

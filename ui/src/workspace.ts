@@ -1,14 +1,16 @@
 import { disconnect, environmentNames, titleOf } from './connections.ts';
-import { call, nothing } from './core.ts';
+import { call, nothing, words } from './core.ts';
 import { ask, type Choice, menu, tell } from './dialog.ts';
 import { button, command, el, fill, icon, keys } from './dom.ts';
+import { exportTables } from './export.ts';
 import { choose, segments, text } from './fields.ts';
+import { importFile } from './import.ts';
 import { entries, type Filter, type Opened, type TableEntry, table } from './model.ts';
 import { QueryView } from './query.ts';
 import { RowsView } from './rows.ts';
 import { z } from './shape.ts';
 import { StructureView } from './structure.ts';
-import { exportTables, importFile, type Place } from './transfer.ts';
+import type { Place } from './work.ts';
 
 const engines = {
   mysql: 'MySQL',
@@ -45,10 +47,6 @@ function loses(tab: Tab): boolean {
   return tab.rows?.hasChanges === true || tab.query?.hasTransaction === true;
 }
 
-function words(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function size(rows: number): string {
   const steps: readonly (readonly [number, string])[] = [
     [1e9, 'B'],
@@ -81,7 +79,7 @@ export class Workspace {
   constructor(opened: Opened, left: () => void) {
     this.#opened = opened;
     this.#left = left;
-    const { connection, server, schemas, schema, zone } = opened;
+    const { connection, server, schemas, schema } = opened;
     const system = ['information_schema', 'pg_catalog', 'mysql', 'performance_schema', 'sys'];
     this.#schema = schema ?? schemas.find((name) => !system.includes(name)) ?? schemas[0] ?? '';
     this.#find = text('', {
@@ -110,8 +108,6 @@ export class Workspace {
       kind: 'plain',
       isBare: true,
     });
-    const isSafe =
-      server.tunnel || server.local || !['none', 'unverified'].includes(server.protection.state);
     this.element = el(
       'main',
       {
@@ -119,49 +115,8 @@ export class Workspace {
         with: { 'data-environment': connection.environment },
         on: { keydown: (event) => this.#key(event) },
       },
-      el(
-        'header',
-        { class: 'band' },
-        el('h1', {}, titleOf(connection)),
-        connection.environment === 'none'
-          ? undefined
-          : el('span', {}, environmentNames[connection.environment]),
-        connection.read_only ? el('span', {}, 'Read only') : undefined,
-        el('span', { class: 'gap' }),
-        el('span', {}, `${engines[server.engine]} ${server.version}`),
-        zone ? el('span', { with: { title: 'Time zone' } }, zone) : undefined,
-        el(
-          'span',
-          { class: 'protection', with: { 'data-safe': String(isSafe) } },
-          icon(isSafe ? 'lock' : 'unlock'),
-          protectionText(server),
-        ),
-        button('Disconnect', () => void this.#leave(), { kind: 'plain' }),
-      ),
-      el(
-        'nav',
-        { class: 'side', with: { 'aria-label': 'Tables' } },
-        el(
-          'div',
-          { class: 'side-tools' },
-          el(
-            'div',
-            { class: 'side-schema' },
-            choose(
-              this.#schema,
-              schemas.map((name) => [name, name] as const),
-              (name) => {
-                this.#schema = name;
-                void this.load();
-              },
-              kind,
-            ),
-            this.#more,
-          ),
-          this.#find,
-        ),
-        this.#list,
-      ),
+      this.#band(),
+      this.#side(kind),
       el(
         'div',
         { class: 'stage' },
@@ -178,6 +133,60 @@ export class Workspace {
         ),
         this.#stage,
       ),
+    );
+  }
+
+  /** Where this is, and how it is protected. */
+  #band(): HTMLElement {
+    const { connection, server, zone } = this.#opened;
+    const isSafe =
+      server.tunnel || server.local || !['none', 'unverified'].includes(server.protection.state);
+    return el(
+      'header',
+      { class: 'band' },
+      el('h1', {}, titleOf(connection)),
+      connection.environment === 'none'
+        ? undefined
+        : el('span', {}, environmentNames[connection.environment]),
+      connection.read_only ? el('span', {}, 'Read only') : undefined,
+      el('span', { class: 'gap' }),
+      el('span', {}, `${engines[server.engine]} ${server.version}`),
+      zone ? el('span', { with: { title: 'Time zone' } }, zone) : undefined,
+      el(
+        'span',
+        { class: 'protection', with: { 'data-safe': String(isSafe) } },
+        icon(isSafe ? 'lock' : 'unlock'),
+        protectionText(server),
+      ),
+      button('Disconnect', () => void this.#leave(), { kind: 'plain' }),
+    );
+  }
+
+  #side(kind: string): HTMLElement {
+    const { schemas } = this.#opened;
+    return el(
+      'nav',
+      { class: 'side', with: { 'aria-label': 'Tables' } },
+      el(
+        'div',
+        { class: 'side-tools' },
+        el(
+          'div',
+          { class: 'side-schema' },
+          choose(
+            this.#schema,
+            schemas.map((name) => [name, name] as const),
+            (name) => {
+              this.#schema = name;
+              void this.load();
+            },
+            kind,
+          ),
+          this.#more,
+        ),
+        this.#find,
+      ),
+      this.#list,
     );
   }
 

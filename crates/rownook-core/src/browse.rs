@@ -540,10 +540,7 @@ impl Browser {
             .cell(row, column)
             .ok_or_else(|| Problem::refused("That row is no longer here"))?;
         let about = &self.table.columns[column];
-        let width = about
-            .length
-            .and_then(|length| usize::try_from(length).ok())
-            .unwrap_or(0);
+        let width = about.width();
         cell.map(|cell| dialect.cell(about.kind, width, tag, Some(cell)))
             .transpose()
     }

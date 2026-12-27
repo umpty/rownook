@@ -1,13 +1,7 @@
-use super::{Entry, Key, Relation, Table, TableColumn, TableKind, Trigger, missing};
+use super::{Entry, Key, Relation, Table, TableColumn, TableKind, Trigger, missing, text};
 use crate::session::{Result, Session};
 use crate::sqlite;
 use crate::value::Kind;
-
-type Row = Vec<Option<String>>;
-
-fn text(row: &mut Row, at: usize) -> String {
-    row.get_mut(at).and_then(Option::take).unwrap_or_default()
-}
 
 pub(super) async fn schemas(session: &Session) -> Result<Vec<String>> {
     let rows = session
