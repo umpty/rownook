@@ -462,19 +462,19 @@ export class Connections {
     }
     this.#isBusy = true;
     this.#drawForm();
+    let opened: Opened | undefined;
+    let trouble: string | undefined;
     try {
-      const opened = await connect(this.#now, this.#password);
-      if (opened) {
-        this.#opened(opened);
-      }
+      opened = await connect(this.#now, this.#password);
     } catch (error) {
-      await tell(
-        'Not connected',
-        el('p', {}, error instanceof Error ? error.message : String(error)),
-      );
-    } finally {
-      this.#isBusy = false;
-      this.#drawForm();
+      trouble = error instanceof Error ? error.message : String(error);
+    }
+    this.#isBusy = false;
+    this.#drawForm();
+    if (opened) {
+      this.#opened(opened);
+    } else if (trouble !== undefined) {
+      await tell('Not connected', el('p', {}, trouble));
     }
   }
 }

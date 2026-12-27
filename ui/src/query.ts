@@ -214,7 +214,11 @@ export class QueryView {
         if (chosen.length > 1) {
           this.#status.textContent = `Running ${at + 1} of ${chosen.length}`;
         }
-        if (!(await this.#confirm(statement))) {
+        const before = this.#status.textContent;
+        this.#status.textContent = '';
+        const isWanted = await this.#confirm(statement);
+        this.#status.textContent = before;
+        if (!isWanted) {
           this.#status.textContent = at === 0 ? 'Not run' : `${at} of ${chosen.length} run`;
           break;
         }
@@ -228,7 +232,7 @@ export class QueryView {
           this.#status.textContent = left > 0 ? `Stopped here, ${left} not run` : 'Stopped here';
           break;
         }
-        this.#status.textContent = `${at + 1} run`;
+        this.#status.textContent = `${at + 1} ${at === 0 ? 'statement' : 'statements'} run`;
       }
     } catch (error) {
       this.#status.textContent = '';
@@ -328,6 +332,7 @@ export class QueryView {
   #drawResult({ part, answer, statement }: Result): void {
     const notes = [
       part?.outcome.cut ? `First ${rows(part.count)}, there are more` : undefined,
+      part?.sheet && !part.outcome.cut ? rows(part.count) : undefined,
       part?.outcome.affected === null || part === undefined
         ? undefined
         : `${rows(part.outcome.affected)} affected`,
@@ -342,6 +347,7 @@ export class QueryView {
       'p',
       { class: 'result-notes' },
       ...notes.filter((note) => note !== undefined).map((note) => el('span', {}, note)),
+      el('span', { class: 'gap' }),
       part?.sheet
         ? button('Export', () => void exportRows('query', { query: this.#query, statement }), {
             kind: 'plain',

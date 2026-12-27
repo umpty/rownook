@@ -339,7 +339,8 @@ export class Grid {
     line.isStale = false;
     element.setAttribute('aria-rowindex', String(row + 2));
     element.setAttribute('aria-selected', String(isChosen));
-    element.dataset['state'] = this.#source.state?.(row) ?? '';
+    const state = this.#source.state?.(row) ?? '';
+    element.dataset['state'] = state;
     element.dataset['stripe'] = String(row % 2);
     for (const [at, cell] of line.cells.entries()) {
       const place = this.#columns[0] + at;
@@ -350,7 +351,9 @@ export class Grid {
         cell.textContent = text;
       }
       cell.dataset['look'] = look;
-      cell.dataset['typed'] = String(typed !== undefined);
+      // In a new row, what nobody typed is only the default.
+      const isUntouched = state === 'inserted' && text === 'DEFAULT' && look === 'null';
+      cell.dataset['typed'] = String(typed !== undefined && !isUntouched);
       const isActive = row === this.#place.row && place === this.#place.column;
       cell.dataset['active'] = String(isActive);
       if (cell.id && !isActive) {
