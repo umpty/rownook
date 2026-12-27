@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: servers start <image>... | servers stop" >&2
+  exit 2
+}
+
+list=target/servers.env
+password=only-for-tests
+
+stop() {
+  docker ps --all --quiet --filter label=rownook-test | while IFS= read -r id; do
+    docker rm --force --volumes "$id" > /dev/null
+  done
+  rm -f "$list"
+}
+
+ready() {
+  local program=mysqladmin
+  if [[ $2 == postgres:* ]]; then
+    docker exec "$1" pg_isready --host 127.0.0.1 --quiet
+    return
+  fi
+  [[ $2 == mariadb:* ]] && program=mariadb-admin
+  # The server that fills the first files listens on a socket only, so the address tells the real one apart.
+  docker exec "$1" "$program" --host 127.0.0.1 --user root "--password=$password" ping > /dev/null 2>&1
+}
+
+case "${1:-}" in
+  start)
+    shift
+    [ $# -gt 0 ] || usage
+    stop
+    mkdir -p target
+    servers=
+    for image in "$@"; do
+      inside=3306
+      [[ $image == postgres:* ]] && inside=5432
+      id=$(docker run --detach --label rownook-test --cpus 2 --memory 1500m --publish "127.0.0.1::$inside" \
+        --env "MYSQL_ROOT_PASSWORD=$password" --env "MARIADB_ROOT_PASSWORD=$password" \
+        --env "POSTGRES_PASSWORD=$password" "$image")
+      for attempt in {1..180}; do
+        ready "$id" "$image" && break
+        if [ "$attempt" = 180 ]; then
+          docker logs --tail 20 "$id" >&2
+          echo "servers: $image did not start" >&2
+          exit 1
+        fi
+        sleep 1
+      done
+      port=$(docker port "$id" "$inside" | head -n 1 | sed 's/.*://')
+      name=${image//:/}
+      servers="$servers${servers:+;}$name,$port,$password"
+    done
+    echo "ROWNOOK_SERVERS='$servers'" > "$list"
+    cat "$list"
+    ;;
+  stop) stop ;;
+  *) usage ;;
+esac

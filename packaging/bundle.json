@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICES": "NOTICES",
+      "../../ui/dist/licenses.md": "licenses.md"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libdbus-1-3"]
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

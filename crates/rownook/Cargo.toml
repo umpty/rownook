@@ -8,8 +8,26 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[build-dependencies]
+tauri-build.workspace = true
+
 [dependencies]
+arboard.workspace = true
+keyring-core.workspace = true
+rfd.workspace = true
 rownook-core.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service-keyring-store.workspace = true
 
 [lints]
 workspace = true
