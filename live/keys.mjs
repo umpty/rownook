@@ -38,6 +38,10 @@ func press(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
   }
 }
 let named: [String: CGKeyCode] = ["return": 36, "tab": 48, "escape": 53, "down": 125, "pagedown": 121, "end": 119, "home": 115, "t": 17, "w": 13, "p": 35, "q": 12]
+if !CGPreflightPostEventAccess() {
+  print("nobody may press keys here")
+  exit(3)
+}
 for argument in CommandLine.arguments.dropFirst() {
   if argument.hasPrefix("cmd+") {
     press(named[String(argument.dropFirst(4))] ?? 0, .maskCommand, nil)
@@ -81,6 +85,8 @@ writeFileSync(join(store, 'connections.json'), JSON.stringify({ version: 1, cont
 
 run('open', '/Applications/rownook.app');
 await sleep(6000);
+const front = run('bash', '-c', 'lsappinfo info -only name "$(lsappinfo front)"');
+check('is in front', front.includes('rownook'), front);
 picture('connections');
 results.memoryAtStart = memory();
 run(keys, 'return');
@@ -97,7 +103,11 @@ await sleep(1500);
 picture('question');
 run(keys, 'tab', 'return');
 const history = join(store, 'history.jsonl');
-await until('runs a statement', () => existsSync(history) && readFileSync(history, 'utf8').includes('by keys'));
+const isUsed = await until('runs a statement', () => existsSync(history) && readFileSync(history, 'utf8').includes('by keys'));
+if (!isUsed) {
+  // Everything after this would only measure a window that nobody uses.
+  process.exit(1);
+}
 const database = new DatabaseSync(file, { readOnly: true });
 check('changes one row', database.prepare("SELECT count(*) AS n FROM many WHERE name = 'by keys'").get().n === 1);
 database.close();
@@ -122,6 +132,8 @@ if (minutes > 0) {
   const start = Date.now();
   let turns = 0;
   let next = 0;
+  const ran = () => readFileSync(history, 'utf8').split('\n').length - 1;
+  const before = ran();
   while (Date.now() - start < minutes * 60_000) {
     turns += 1;
     run(keys, 'cmd+t');
@@ -137,7 +149,7 @@ if (minutes > 0) {
     run(keys, 'cmd+w');
     await sleep(300);
     if (Date.now() - start > next * 60_000) {
-      const now = { minute: next, turns, memory: memory(), work: Math.round(work()) };
+      const now = { minute: next, turns, statements: ran() - before, memory: memory(), work: Math.round(work()) };
       results.long.push(now);
       console.log(JSON.stringify(now));
       if (next % 10 === 0) {
@@ -146,6 +158,7 @@ if (minutes > 0) {
       next += 1;
     }
   }
+  check('did all of it', ran() - before >= turns, `${ran() - before} of ${turns}`);
   const middle = results.long[Math.floor(results.long.length / 3)].memory;
   check('leaves nothing behind', results.long.at(-1).memory < middle * 1.3 + 50);
 }

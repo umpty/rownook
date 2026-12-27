@@ -76,18 +76,37 @@ class Session {
     throw new Error(`there is no ${value}`);
   }
 
+  /** The page may draw itself again between finding something and pressing it. */
+  async press(find) {
+    for (let turn = 0; ; turn += 1) {
+      try {
+        await ask('POST', `${await find()}/click`, {});
+        return;
+      } catch (error) {
+        if (turn === 20 || !String(error).includes('stale element')) {
+          throw error;
+        }
+        await sleep(50);
+      }
+    }
+  }
+
   async click(using, value) {
-    await ask('POST', `${await this.element(using, value)}/click`, {});
+    await this.press(() => this.element(using, value));
   }
 
   /** Presses a button that can be seen. Tabs behind the open one have the same. */
   async button(name) {
+    await this.press(() => this.visible(name));
+  }
+
+  async visible(name) {
     const found = await this.until(
       `return [...document.querySelectorAll('button')].find((one) =>
         one.offsetParent && (one.textContent.trim() === arguments[0] || one.getAttribute('aria-label') === arguments[0]))`,
       name,
     );
-    await ask('POST', `${this.path}/element/${Object.values(found)[0]}/click`, {});
+    return `${this.path}/element/${Object.values(found)[0]}`;
   }
 
   async type(label, text) {
