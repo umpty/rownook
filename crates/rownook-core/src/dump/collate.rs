@@ -222,7 +222,7 @@ mod tests {
             Ordering::Equal
         );
         assert_eq!(folded("a", "B"), Ordering::Less);
-        assert_eq!(folded("caf\u{e9}", "CAFE"), Ordering::Equal);
+        assert_eq!(folded("x\u{e9}", "XE"), Ordering::Equal);
         assert_eq!(folded("a ", "a"), Ordering::Greater);
         assert_eq!(padded("a ", "A"), Ordering::Equal);
     }

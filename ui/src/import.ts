@@ -137,7 +137,7 @@ async function importRows(
   only: string | undefined,
 ): Promise<boolean> {
   const { workspace, schema, connection } = place;
-  let target = only ?? tables[0]?.name ?? '';
+  let target = only ?? tables.find(({ kind }) => kind !== 'view')?.name ?? '';
   let nothingIs: (typeof empties)[number][0] = 'empty';
   const mapping = new Mapping(chosen.file, await call('look-csv', { file: chosen.file }, look));
   await mapping.fit(place, target);

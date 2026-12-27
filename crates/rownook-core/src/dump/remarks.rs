@@ -6,8 +6,7 @@ use crate::sql::quote::Dialect;
 use std::collections::BTreeSet;
 
 /// Functions that answer the same everywhere, for what a dump can hold.
-const ALIKE: [&str; 9] = [
-    "ABS",
+const ALIKE: [&str; 8] = [
     "COALESCE",
     "COUNT",
     "IFNULL",
@@ -72,8 +71,7 @@ pub(crate) fn remarks(engine: Engine, statement: &str) -> Vec<String> {
                     && !WORDS.contains(&word.as_str())
                     && !ALIKE.contains(&word.as_str());
                 let is_other = match word.as_str() {
-                    "REGEXP" | "GLOB" | "MATCH" | "COLLATE" => true,
-                    "LIKE" => engine == Engine::Postgres,
+                    "LIKE" | "REGEXP" | "GLOB" | "MATCH" | "COLLATE" => true,
                     "DISTINCT" => engine.is_mysql(),
                     _ => false,
                 };
@@ -152,7 +150,7 @@ mod tests {
                 "SELECT a FROM t WHERE a LIKE 'x'",
                 &["LIKE"],
             ),
-            (Engine::MySql, "SELECT a FROM t WHERE a LIKE 'x'", &[]),
+            (Engine::MySql, "SELECT a FROM t WHERE a LIKE 'x'", &["LIKE"]),
             (Engine::Sqlite, "SELECT SUM(a) / 3 FROM t", &[]),
         ] {
             assert_eq!(remarks(engine, statement), wanted, "{statement}");

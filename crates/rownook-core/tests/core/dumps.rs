@@ -996,9 +996,9 @@ async fn letters_of_another_character_set_stay() {
         text.extend_from_slice(b"',1);\n");
         text
     };
-    let latin = text("latin1", b"caf\xE9 \x80");
+    let latin = text("latin1", b"x\xE9 \x80");
     let shop = Opened::new("a.sql", &latin).await;
-    assert_eq!(shop.rows("SELECT b FROM a").await, ["caf\u{e9} \u{20ac}"]);
+    assert_eq!(shop.rows("SELECT b FROM a").await, ["x\u{e9} \u{20ac}"]);
     shop.run("UPDATE a SET c = 2").await;
     assert_eq!(
         shop.save("b.sql").unwrap(),

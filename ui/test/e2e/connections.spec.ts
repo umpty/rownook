@@ -8,7 +8,9 @@ const many = `
 
 test('a file that is none opens nothing', async ({ page, app }) => {
   await page.getByText('SQLite', { exact: true }).click();
-  await page.getByLabel('File').fill(`${app.directory}/missing.sqlite`);
+  await page
+    .getByRole('textbox', { name: 'File', exact: true })
+    .fill(`${app.directory}/missing.sqlite`);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('missing.sqlite');
   await page.keyboard.press('Escape');
