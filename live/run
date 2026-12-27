@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Uses a package the way a person does, with a real window. That takes over the screen and the store for passwords.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "live tests take over the screen, so they only run on a worker of GitHub" >&2
+  exit 2
+fi
+
+packages=$1
+out=$2
+mkdir -p "$out"
+
+case "$RUNNER_OS" in
+  Linux)
+    sudo apt-get install -y --no-install-recommends ./"$packages"/*.deb
+    export TAURI_WEBVIEW_AUTOMATION=true
+    cat > "$RUNNER_TEMP/session" <<'SESSION'
+#!/usr/bin/env bash
+set -euo pipefail
+echo -n | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+exec node live/drive.mjs /usr/bin/rownook WebKitWebDriver "$1"
+SESSION
+    chmod +x "$RUNNER_TEMP/session"
+    xvfb-run --auto-servernum --server-args "-screen 0 1440x900x24" dbus-run-session -- "$RUNNER_TEMP/session" "$out"
+    chmod +x "$packages"/*.AppImage
+    "$packages"/*.AppImage --appimage-extract-and-run --version
+    ;;
+  Windows)
+    installer=$(ls "$packages"/*-setup.exe)
+    MSYS_NO_PATHCONV=1 "$installer" /S
+    program="$LOCALAPPDATA\\rownook\\rownook.exe"
+    for _ in {1..60}; do
+      [ -f "$program" ] && break
+      sleep 1
+    done
+    # The driver has to be as old as the web view.
+    key='HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    version=$(MSYS_NO_PATHCONV=1 reg query "$key" /v pv | awk '/pv/ { print $3 }' | tr -d '\r')
+    curl --fail --silent --show-error --location --output "$RUNNER_TEMP/driver.zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
+    powershell -NoProfile -Command 'Expand-Archive -Force "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"'
+    node live/drive.mjs "$program" "$RUNNER_TEMP/driver/msedgedriver.exe" "$out"
+    ;;
+  macOS)
+    mount=$(mktemp -d)
+    hdiutil attach -quiet -nobrowse -mountpoint "$mount" "$packages"/*.dmg
+    cp -R "$mount/rownook.app" /Applications/
+    hdiutil detach -quiet "$mount"
+    codesign --verify --strict /Applications/rownook.app
+    lipo -archs /Applications/rownook.app/Contents/MacOS/rownook
+    node live/keys.mjs "$out"
+    ;;
+esac

@@ -1,0 +1,83 @@
+:root {
+  color-scheme: light dark;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --size-icon: 1rem;
+  --size-row: 1.5rem;
+  --size-control: 1.75rem;
+  --size-bar: 2.5rem;
+  --size-side: 15rem;
+  --size-form: 33rem;
+  --size-label: 6.5rem;
+
+  --font-text: system-ui, sans-serif;
+  --font-code: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  --text-small: 0.6875rem;
+  --text-body: 0.8125rem;
+  --text-large: 1.0625rem;
+  --line-body: 1.5;
+  --line-tight: 1.25;
+  --weight-body: 400;
+  --weight-strong: 600;
+
+  --background: light-dark(#ffffff, #1b1d1f);
+  --surface: light-dark(#f3f5f6, #25282b);
+  --surface-raised: light-dark(#ffffff, #2d3135);
+  --stripe: light-dark(#f8fafa, #1f2224);
+  --text: light-dark(#16191b, #eceff0);
+  --text-muted: light-dark(#5a6469, #a2acb1);
+  --border: light-dark(#d5dbde, #3a4045);
+  --border-control: light-dark(#7d888e, #7f8a90);
+  --accent: light-dark(#0a637f, #7ad0ec);
+  --accent-hover: light-dark(#084f66, #9bdcf2);
+  --text-on-accent: light-dark(#ffffff, #0d1a1f);
+  --focus: light-dark(#0a637f, #7ad0ec);
+  --selected: light-dark(#d3ecf5, #1f4452);
+  --selected-row: light-dark(#e8f4f8, #20343c);
+  --danger: light-dark(#b0241b, #ff9b91);
+  --danger-surface: light-dark(#fbe3e1, #4a211e);
+  --warning: light-dark(#7d4b00, #ffc46b);
+  --warning-surface: light-dark(#fdf0d8, #423214);
+  --success: light-dark(#1b6335, #86dba2);
+  --success-surface: light-dark(#dff3e5, #1d3b28);
+  --production: light-dark(#b0241b, #a3271f);
+  --staging: light-dark(#8a5300, #855200);
+  --development: light-dark(#1b6335, #256b40);
+  --text-on-environment: light-dark(#ffffff, #ffffff);
+  --overlay: light-dark(rgb(22 25 27 / 35%), rgb(0 0 0 / 55%));
+
+  --code-keyword: light-dark(#8a2392, #dca3e6);
+  --code-text: light-dark(#a3290f, #f3a88f);
+  --code-number: light-dark(#0a637f, #7ad0ec);
+  --code-comment: light-dark(#5a6469, #a2acb1);
+
+  --border-thin: 1px;
+  --radius-small: 0.25rem;
+  --radius-large: 0.5rem;
+  --shadow-floating: 0 8px 28px light-dark(rgb(22 25 27 / 22%), rgb(0 0 0 / 55%));
+
+  --focus-width: 2px;
+  --focus-offset: 1px;
+
+  --layer-raised: 1;
+  --layer-sticky: 2;
+  --layer-menu: 3;
+
+  --duration-enter: 140ms;
+  --duration-leave: 100ms;
+  --ease-enter: cubic-bezier(0, 0, 0.2, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-enter: 0ms;
+    --duration-leave: 0ms;
+  }
+}
