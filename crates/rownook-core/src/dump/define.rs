@@ -444,7 +444,10 @@ impl<'a> Reader<'a> {
             kind,
             length: length(&type_name, &word, kind),
             choices: if engine.is_mysql() {
-                mysql::choices(&type_name)
+                // The server writes the word small, and people do not.
+                type_name.split_once('(').map_or_default(|(word, list)| {
+                    mysql::choices(&format!("{}({list}", word.trim().to_lowercase()))
+                })
             } else {
                 Vec::new()
             },
@@ -489,7 +492,10 @@ impl<'a> Reader<'a> {
             } else if self.take("collate") {
                 column.collation = self.name();
             } else if self.take("character set") || self.take("charset") {
-                column.collation = self.name().or(column.collation);
+                let set = self.name();
+                column.collation = column.collation.or(set);
+            } else if engine.is_mysql() && self.take("binary") {
+                "binary".clone_into(column.collation.get_or_insert_default());
             } else if self.take("comment") {
                 column.comment = self.quoted().unwrap_or_default();
             } else if self.take("references") {
@@ -620,9 +626,13 @@ impl<'a> Reader<'a> {
             } else if self.take("comment") {
                 self.take_symbol("=");
                 table.comment = self.quoted().unwrap_or_default();
-            } else if self.take("collate") || self.take("charset") {
+            } else if self.take("collate") {
                 self.take_symbol("=");
                 collation = self.name().or(collation);
+            } else if self.take("charset") {
+                self.take_symbol("=");
+                let set = self.name();
+                collation = collation.or(set);
             } else {
                 self.step();
             }
@@ -832,6 +842,8 @@ fn kind(engine: Engine, word: &str, whole: &str) -> Kind {
             "numeric" | "dec" | "fixed" => "decimal",
             "double precision" | "real" => "double",
             "bool" | "boolean" => "tinyint",
+            "nvarchar" | "character varying" => "varchar",
+            "nchar" | "character" => "char",
             other => other,
         }),
     }
@@ -930,6 +942,25 @@ mod tests {
         assert_eq!(
             (table.storage.as_str(), table.comment.as_str()),
             ("InnoDB", "all, of them")
+        );
+    }
+
+    #[test]
+    fn reads_what_people_write() {
+        let found = define(
+            Engine::MySql,
+            "CREATE TABLE a (b ENUM ('X','y'), c NVARCHAR(9) BINARY, d TEXT COLLATE utf8mb4_bin CHARACTER SET utf8mb4) COLLATE=utf8mb4_bin CHARSET=utf8mb4",
+        );
+        let columns = &found.table.columns;
+        assert_eq!(columns[0].choices, ["X", "y"]);
+        assert_eq!((columns[1].kind, columns[1].length), (Kind::Text, Some(9)));
+        let collations: Vec<Option<&str>> = columns
+            .iter()
+            .map(|column| column.collation.as_deref())
+            .collect();
+        assert_eq!(
+            collations,
+            [Some("utf8mb4_bin"), Some("binary"), Some("utf8mb4_bin")]
         );
     }
 

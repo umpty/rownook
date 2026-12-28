@@ -18,6 +18,7 @@ mod value;
 pub use changes::Summary;
 pub use copy::Dump;
 pub(crate) use copy::connect;
+pub(crate) use load::sameness;
 pub use open::remove_leftovers;
 pub(crate) use remarks::remarks;
 pub use save::Saved;

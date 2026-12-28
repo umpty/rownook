@@ -36,10 +36,14 @@ impl Private {
             "{START}{}",
             crate::value::hex(&random).to_lowercase()
         ));
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&path).map_err(trouble)?;
+        let made = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&path)
+        };
+        #[cfg(not(unix))]
+        let made = std::fs::create_dir(&path);
+        made.map_err(trouble)?;
         let mut private = Self { path, lock: None };
         let lock = File::create(private.path.join("lock")).map_err(trouble)?;
         lock.lock().map_err(trouble)?;

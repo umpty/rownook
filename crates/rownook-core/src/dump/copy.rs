@@ -8,11 +8,12 @@ use crate::catalog::{Entry, Table, TableKind, missing, sqlite as native};
 use crate::session::{Engine, Problem, Result};
 use crate::sql::quote::Dialect;
 use crate::sqlite;
-use crate::value::Kind;
+use crate::value::{Kind, single};
 use crate::workspace::hold;
 use rusqlite::config::DbConfig;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -290,16 +291,49 @@ impl Content {
     }
 }
 
+/// A value of the copy as text.
+fn words(value: ValueRef<'_>) -> Option<String> {
+    match value {
+        ValueRef::Null => None,
+        ValueRef::Integer(number) => Some(number.to_string()),
+        ValueRef::Real(number) => Some(sqlite::real(number)),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        }
+    }
+}
+
 /// Teaches a connection the orders of the copy.
 fn teach(connection: &Connection) -> rusqlite::Result<()> {
     connection.create_collation("decimal", collate::decimal)?;
+    connection.create_collation("single", collate::single)?;
+    connection.create_collation("double", collate::double)?;
+    connection.create_collation("moment", collate::moment)?;
+    connection.create_collation("letters", collate::letters)?;
     connection.create_collation("time", collate::time)?;
     connection.create_collation("folded", collate::folded)?;
     connection.create_collation("padded", collate::padded)?;
+    let plain = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    connection.create_scalar_function("rownook_has", 4, plain, |context| {
+        let Some(text) = words(context.get_raw(0)) else {
+            return Ok(None);
+        };
+        let part: String = context.get(1)?;
+        Ok(Some(collate::has(
+            &text,
+            &part,
+            context.get(2)?,
+            context.get(3)?,
+        )))
+    })?;
+    connection.create_scalar_function("rownook_single", 1, plain, |context| {
+        let text = words(context.get_raw(0));
+        Ok(text.map(|text| single(&text).unwrap_or(text)))
+    })?;
     connection.create_scalar_function(
         "rownook_unknown_default",
         1,
-        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        plain,
         |context| -> rusqlite::Result<i64> {
             let column: String = context.get(0)?;
             Err(rusqlite::Error::UserFunctionError(

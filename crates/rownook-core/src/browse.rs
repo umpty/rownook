@@ -1,6 +1,7 @@
 //! Looking through a table of any size: pages that follow on each other by the key, and not by counting from the start.
 
 use crate::catalog::{Table, TableColumn};
+use crate::dump;
 use crate::session::{Engine, Limit, Problem, Result, Session};
 use crate::sql::lexer::{Token, tokens};
 use crate::sql::quote::{Dialect, is_number, is_special};
@@ -92,6 +93,39 @@ pub(crate) fn expression(dialect: Dialect, column: &TableColumn) -> String {
     }
 }
 
+/// A server sorts an `ENUM` or a `SET` by the places of its values in the list, and a copy has only the values.
+fn place_of_choice(dialect: Dialect, column: &TableColumn) -> Option<String> {
+    let is_set = column.type_name.to_lowercase().starts_with("set");
+    let is_wanted = dialect.stands_for()?.is_mysql()
+        && column.kind == Kind::Choice
+        && !column.choices.is_empty()
+        // A number has no room for the last two of 64.
+        && !(is_set && column.choices.len() > 62);
+    if !is_wanted {
+        return None;
+    }
+    let name = dialect.name(&column.name);
+    let parts = column
+        .choices
+        .iter()
+        .zip(0..)
+        .map(|(choice, place)| {
+            Some(if is_set {
+                let choice = dialect.text(&format!(",{choice},")).ok()?;
+                let value = 1i64 << place;
+                format!("(instr(',' || {name} || ',', {choice}) > 0) * {value}")
+            } else {
+                format!("WHEN {} THEN {}", dialect.text(choice).ok()?, place + 1)
+            })
+        })
+        .collect::<Option<Vec<String>>>()?;
+    Some(if is_set {
+        format!("({})", parts.join(" + "))
+    } else {
+        format!("CASE {name} {} WHEN '' THEN 0 END", parts.join(" "))
+    })
+}
+
 /// The start of a long value, and whether more follows.
 fn start_of(dialect: Dialect, column: &TableColumn) -> (String, String) {
     let name = dialect.name(&column.name);
@@ -138,7 +172,42 @@ fn is_long(column: &TableColumn) -> bool {
         .is_none_or(|length| length > START_OF_LONG as u64)
 }
 
-fn like(dialect: Dialect, name: &str, before: &str, value: &str, after: &str) -> Result<String> {
+/// The same search in a copy, with the letters that count as equal on the server.
+fn has(
+    dialect: Dialect,
+    engine: Engine,
+    column: &TableColumn,
+    (before, value, after): (&str, &str, &str),
+) -> Result<String> {
+    let name = dialect.name(&column.name);
+    let text = match column.kind {
+        Kind::Boolean => format!("CASE {name} WHEN 1 THEN 'true' WHEN 0 THEN 'false' END"),
+        Kind::Float => format!("rownook_single({name})"),
+        _ => name,
+    };
+    let place = match (before, after) {
+        ("", _) => 1,
+        (_, "") => 2,
+        _ => 0,
+    };
+    Ok(format!(
+        "rownook_has({text}, {}, {place}, {})",
+        dialect.text(value)?,
+        dump::sameness(engine, column)
+    ))
+}
+
+fn like(
+    dialect: Dialect,
+    column: &TableColumn,
+    before: &str,
+    value: &str,
+    after: &str,
+) -> Result<String> {
+    let name = dialect.name(&column.name);
+    if let Some(engine) = dialect.stands_for() {
+        return has(dialect, engine, column, (before, value, after));
+    }
     let mut pattern = String::from(before);
     for letter in value.chars() {
         if matches!(letter, '|' | '%' | '_') {
@@ -234,15 +303,7 @@ fn filter(dialect: Dialect, table: &Table, filter: &Filter) -> Result<String> {
             .columns
             .iter()
             .filter(|column| !column.kind.is_bytes())
-            .map(|column| {
-                like(
-                    dialect,
-                    &dialect.name(&column.name),
-                    "%",
-                    &filter.value,
-                    "%",
-                )
-            })
+            .map(|column| like(dialect, column, "%", &filter.value, "%"))
             .collect::<Result<Vec<String>>>()?;
         if filter.operator != Operator::Contains || parts.is_empty() {
             return Err(Problem::refused("Choose a column"));
@@ -271,14 +332,14 @@ fn filter(dialect: Dialect, table: &Table, filter: &Filter) -> Result<String> {
         Operator::AtMost => compare("<="),
         Operator::Greater => compare(">"),
         Operator::AtLeast => compare(">="),
-        Operator::Contains => like(dialect, &name, "%", &filter.value, "%"),
+        Operator::Contains => like(dialect, column, "%", &filter.value, "%"),
         Operator::ContainsNot => Ok(format!(
             "(NOT ({}) OR {})",
-            like(dialect, &name, "%", &filter.value, "%")?,
+            like(dialect, column, "%", &filter.value, "%")?,
             null_test(dialect, column, true)
         )),
-        Operator::Starts => like(dialect, &name, "", &filter.value, "%"),
-        Operator::Ends => like(dialect, &name, "%", &filter.value, ""),
+        Operator::Starts => like(dialect, column, "", &filter.value, "%"),
+        Operator::Ends => like(dialect, column, "%", &filter.value, ""),
         Operator::OneOf => {
             let values = filter
                 .value
@@ -420,6 +481,9 @@ impl Browser {
         }
         let is_exact = |step: &Step| {
             let column = &table.columns[step.column];
+            if place_of_choice(dialect, column).is_some() {
+                return false;
+            }
             if !dialect.engine.is_mysql() {
                 return true;
             }
@@ -546,8 +610,16 @@ impl Browser {
             .iter()
             .map(|step| {
                 let descending = step.descending != (direction == Direction::Back);
-                let name = dialect.name(&self.table.columns[step.column].name);
-                format!("{name}{}", if descending { " DESC" } else { "" })
+                let column = &self.table.columns[step.column];
+                let name =
+                    place_of_choice(dialect, column).unwrap_or_else(|| dialect.name(&column.name));
+                // PostgreSQL puts NULL at the other end than SQLite.
+                let nulls = match (dialect.stands_for(), descending) {
+                    (Some(Engine::Postgres), true) => " NULLS FIRST",
+                    (Some(Engine::Postgres), false) => " NULLS LAST",
+                    _ => "",
+                };
+                format!("{name}{}{nulls}", if descending { " DESC" } else { "" })
             })
             .collect();
         if steps.is_empty() {
@@ -571,7 +643,7 @@ impl Browser {
     fn beyond(&self, dialect: Dialect, row: i64, direction: Direction) -> Result<String> {
         let mut same = Vec::new();
         let mut ways = Vec::new();
-        let null_is_low = dialect.engine != Engine::Postgres;
+        let null_is_low = dialect.stands_for().unwrap_or(dialect.engine) != Engine::Postgres;
         for step in &self.order {
             let column = &self.table.columns[step.column];
             let name = dialect.name(&column.name);

@@ -251,6 +251,16 @@ async fn finds_and_sorts_by_exact_values() {
     };
     let browser = shop.browse("shop", "orders", sorted).await;
     assert_eq!(ids(&browser), ["11", "10", "12"]);
+    let by_mood = View {
+        sort: vec![Sort {
+            column: "mood".to_owned(),
+            descending: false,
+        }],
+        ..View::default()
+    };
+    // Good comes before bad in the list, and nothing before both.
+    let browser = shop.browse("shop", "customers", by_mood).await;
+    assert_eq!(ids(&browser), ["3", "1", "2"]);
     assert_eq!(
         shop.rows("SELECT id FROM orders WHERE total > 9.9").await,
         ["11"]

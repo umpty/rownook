@@ -69,7 +69,7 @@ Drop a `.sql` file on the window, or press Ctrl O. It opens as if it were a data
 
 - **The file stays as it is.** Changes are kept beside it, and **Save as** writes a new file, after you saw all of them. Every byte you did not change is the same there: comments, settings, views, triggers, routines and their order.
 - **Values stay exact**, and one that the server would refuse is refused here. So are rows that break a unique key or a relation.
-- **Queries run on a copy in SQLite.** Not every function of a server is there. When a statement uses something that can answer in another way than the server would, the result names it.
+- **Queries run on a copy in SQLite.** Not every function of a server is there. When a statement uses something that can answer in another way than the server would, the result names it. Text is in the order that the file names. A dump of PostgreSQL names none, so there it is in the order of letters.
 - **Nothing in the file runs.** Views, triggers and routines are kept and not used. **Notes** says what the file has of that kind.
 - `CREATE TABLE` in a query adds a table, and the menu of a table drops it. The structure of a table that is there cannot be changed.
 

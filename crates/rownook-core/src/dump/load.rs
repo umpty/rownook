@@ -62,6 +62,23 @@ impl Stored {
     }
 }
 
+fn is_exact(column: &TableColumn) -> bool {
+    let collation = column.collation.as_deref().unwrap_or_default();
+    ["_bin", "_cs", "binary"]
+        .iter()
+        .any(|end| collation.ends_with(end))
+}
+
+/// Which letters are the same when a part of a text is looked for: only the same ones, those of both sizes, or those
+/// with other accents as well.
+pub(crate) fn sameness(engine: Engine, column: &TableColumn) -> u8 {
+    match engine {
+        Engine::MySql | Engine::MariaDb if is_exact(column) => 0,
+        Engine::MySql | Engine::MariaDb => 2,
+        _ => 1,
+    }
+}
+
 /// The type of a column in the copy and its order. The type decides what a query may compare the column with, and its
 /// name leads back to the real one.
 fn type_in_copy(engine: Engine, column: &TableColumn) -> (&'static str, Option<&'static str>) {
@@ -88,20 +105,22 @@ fn type_in_copy(engine: Engine, column: &TableColumn) -> (&'static str, Option<&
         }
         Kind::Integer => ("INTEGER", None),
         Kind::Boolean => ("BOOLEAN", None),
-        Kind::Decimal | Kind::Float | Kind::Double | Kind::Year => ("TEXT", Some("decimal")),
+        Kind::Decimal | Kind::Year => ("TEXT", Some("decimal")),
+        Kind::Float => ("TEXT", Some("single")),
+        Kind::Double => ("TEXT", Some("double")),
+        Kind::Date | Kind::DateTime | Kind::Timestamp => ("TEXT", Some("moment")),
         Kind::Binary | Kind::Spatial => ("BLOB", None),
         Kind::Time if engine.is_mysql() => ("TEXT", Some("time")),
         Kind::Text | Kind::Choice if engine.is_mysql() => {
-            let is_exact = ["_bin", "_cs", "binary"]
-                .iter()
-                .any(|end| collation.ends_with(end));
             let order = if collation.contains("_0900_") {
                 "folded"
             } else {
                 "padded"
             };
-            ("TEXT", (!is_exact).then_some(order))
+            ("TEXT", (!is_exact(column)).then_some(order))
         }
+        // The file does not say how its server orders text.
+        Kind::Text if collation != "C" && collation != "POSIX" => ("TEXT", Some("letters")),
         _ => ("TEXT", None),
     }
 }
