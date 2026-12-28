@@ -4,7 +4,7 @@ Each milestone is a program someone can use. Milestones are finished in order.
 
 ## 0.1
 
-Status: in progress
+Status: released
 
 Adds:
 
