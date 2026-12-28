@@ -868,6 +868,16 @@ async fn on_server(session: &Session, tables: &[(&str, &str)], prepare: &[String
 }
 
 async fn load(session: &Session, text: &[u8]) {
+    // Older servers do not know the usual order of newer ones.
+    let mut text = text.to_vec();
+    for name in ["utf8mb4_0900_ai_ci", "utf8mb4_uca1400_ai_ci"] {
+        while let Some(at) = text
+            .windows(name.len())
+            .position(|part| part == name.as_bytes())
+        {
+            text.splice(at..at + name.len(), *b"utf8mb4_general_ci");
+        }
+    }
     let directory = tempfile::tempdir().expect("a directory for tests");
     let path = directory.path().join("load.sql");
     std::fs::write(&path, text).expect("a file for tests");
