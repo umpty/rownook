@@ -574,3 +574,27 @@ async fn exports_what_a_query_sees() {
         "it is told once"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_the_end_no_copy_of_a_file_is_left() {
+    let desk = Desk::new("CREATE TABLE a (id INTEGER PRIMARY KEY)").await;
+    let path = desk.directory.path().join("a.sql");
+    std::fs::write(&path, "CREATE TABLE b (id int); INSERT INTO b VALUES (1);").expect("a file");
+    for _ in 0..5 {
+        let file = desk.grant("a.sql");
+        let job = desk.call("open-dump", json!({ "file": file })).await;
+        let state = desk.finish(job.expect("a job")).await;
+        let at = json!({ "workspace": state["done"]["workspace"], "schema": "main", "table": "b" });
+        let browsed = desk.core.call("browse", at.clone()).await.expect("a table");
+        let turn = json!({ "sheet": browsed["sheet"], "to": "start" });
+        desk.core.call("turn", turn).await.expect("a page");
+        let query = desk.core.call("open-query", at).await.expect("a query");
+        let run = json!({ "query": query, "statement": "SELECT * FROM b" });
+        desk.core.call("run", run).await.expect("an answer");
+    }
+    let copies = desk.directory.path().join("store/copies");
+    let count = || std::fs::read_dir(&copies).expect("the copies").count();
+    assert_eq!(count(), 5);
+    desk.core.close();
+    assert_eq!(count(), 0);
+}

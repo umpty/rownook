@@ -8,7 +8,9 @@ use crate::store::Connection;
 use crate::workspace::{Workspace, hold};
 use serde::Deserialize;
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 pub(super) struct OpenDump {
@@ -82,11 +84,24 @@ impl Core {
         Ok(Value::Null)
     }
 
-    /// Lets go of everything, so that no copy of a file stays behind.
+    /// Lets go of everything at the end of the program, and waits until no copy of a file is left.
     pub fn close(&self) {
-        hold(&self.jobs).clear();
+        const PATIENCE: Duration = Duration::from_secs(3);
+        const TURN: Duration = Duration::from_millis(10);
+        for (_, job) in hold(&self.jobs).drain() {
+            job.cancel();
+        }
+        let copies: Vec<PathBuf> = hold(&self.workspaces)
+            .values()
+            .filter_map(|workspace| Some(workspace.dump()?.copy()))
+            .collect();
         hold(&self.sheets).clear();
         hold(&self.queries).clear();
         hold(&self.workspaces).clear();
+        // The threads that hold the files of a copy end a moment later, and the program would not wait for them.
+        let start = Instant::now();
+        while copies.iter().any(|copy| copy.exists()) && start.elapsed() < PATIENCE {
+            std::thread::sleep(TURN);
+        }
     }
 }
