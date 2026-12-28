@@ -1,7 +1,7 @@
 //! Things that could do harm, tried through the one door, against real servers.
 
 use crate::commands::Memory;
-use crate::places;
+use crate::{Place, places};
 use rownook_core::commands::Core;
 use rownook_core::store::Store;
 use serde_json::{Value, json};
@@ -35,7 +35,7 @@ impl Peek {
         }
     }
 
-    async fn new(engine: &str, name: &str, port: u16, read_only: bool) -> Self {
+    async fn new(engine: &str, place: &Place, read_only: bool) -> Self {
         let database = if engine == "postgres" { "postgres" } else { "" };
         let user = if engine == "postgres" {
             "postgres"
@@ -43,10 +43,10 @@ impl Peek {
             "root"
         };
         let connection = json!({
-            "id": "a1", "name": name, "engine": engine, "port": port, "user": user,
+            "id": "a1", "name": place.name, "engine": engine, "port": place.port, "user": user,
             "read_only": read_only, "database": database,
         });
-        Self::start(connection, "only-for-tests", None).await
+        Self::start(connection, &place.password, None).await
     }
 
     async fn file(path: &std::path::Path) -> Self {
@@ -94,8 +94,8 @@ async fn read_only_stays_read_only() {
             "BEGIN READ ONLY"
         };
         for place in places(start) {
-            let root = Peek::new(engine, &place.name, place.port, false).await;
-            let mine = Peek::new(engine, &place.name, place.port, true).await;
+            let root = Peek::new(engine, &place, false).await;
+            let mine = Peek::new(engine, &place, true).await;
             let (make, drop) = if engine == "mysql" {
                 ("CREATE DATABASE rn_ro", "DROP DATABASE IF EXISTS rn_ro")
             } else {
@@ -203,7 +203,7 @@ impl Peek {
 #[ignore = "needs servers"]
 async fn what_is_not_certain_is_refused() {
     for place in places("m") {
-        let root = Peek::new("mysql", &place.name, place.port, false).await;
+        let root = Peek::new("mysql", &place, false).await;
         root.ok("DROP DATABASE IF EXISTS rn_harm").await;
         for statement in [
             "CREATE DATABASE rn_harm",
@@ -309,8 +309,8 @@ async fn a_password_is_in_no_message() {
 #[ignore = "needs servers"]
 async fn a_lost_transaction_is_never_quietly_replaced() {
     for place in places("p") {
-        let root = Peek::new("postgres", &place.name, place.port, false).await;
-        let mine = Peek::new("postgres", &place.name, place.port, false).await;
+        let root = Peek::new("postgres", &place, false).await;
+        let mine = Peek::new("postgres", &place, false).await;
         for statement in [
             "DROP SCHEMA IF EXISTS rn_lost CASCADE",
             "CREATE SCHEMA rn_lost",

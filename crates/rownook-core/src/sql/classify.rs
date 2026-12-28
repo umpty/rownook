@@ -354,7 +354,7 @@ mod tests {
             "SELECT AES_ENCRYPT(a, 'marker')",
         ] {
             let clean = without_secrets(dialect, statement);
-            assert!(!clean.contains("marker"), "{clean}");
+            assert!(!clean.contains("marker"), "{statement}");
         }
         let plain = "SELECT 'marker' FROM a";
         assert_eq!(without_secrets(dialect, plain), plain);
@@ -410,7 +410,7 @@ mod tests {
             "SELECT dblink_connect('host=h user=u PassWord = marker')",
         ] {
             let clean = without_secrets(dialect, statement);
-            assert!(!clean.contains("marker"), "{statement}: {clean}");
+            assert!(!clean.contains("marker"), "{statement}");
         }
     }
 }
