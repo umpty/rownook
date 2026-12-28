@@ -2,6 +2,7 @@
 
 mod commands;
 mod desk;
+mod dumps;
 mod files;
 mod mysql;
 mod postgres;

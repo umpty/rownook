@@ -6,6 +6,14 @@ import { type Favourite, favourites, historyEntries } from './model.ts';
 
 const most = 300;
 
+/** A moment in the zone of this machine, written like those in a table. */
+function moment(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  const two = (part: number): string => String(part).padStart(2, '0');
+  const day = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('-');
+  return `${day} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
 /** Queries that were kept, and those that were run. */
 export async function openLibrary(use: (statement: string) => void): Promise<void> {
   const [kept, before] = await Promise.all([
@@ -63,12 +71,7 @@ export async function openLibrary(use: (statement: string) => void): Promise<voi
         .slice(0, most)
         .map(({ at, connection, schema, statement, problem }) =>
           line(
-            [
-              new Date(at * 1000).toLocaleString(),
-              connection,
-              schema,
-              problem ? 'failed' : undefined,
-            ]
+            [moment(at), connection, schema, problem ? 'failed' : undefined]
               .filter(Boolean)
               .join(', '),
             statement,

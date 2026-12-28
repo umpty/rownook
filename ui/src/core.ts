@@ -34,3 +34,8 @@ export async function call<T>(name: string, input: object, shape: z.ZodType<T>):
 }
 
 export const nothing = z.null().transform(() => undefined);
+
+/** What to tell somebody about an error. */
+export function words(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

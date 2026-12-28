@@ -1,8 +1,16 @@
-import { connect, expect, expectAccessible, test } from './app.ts';
+import { connect, expect, expectAccessible, openTable, test } from './app.ts';
+
+const many = `
+  CREATE TABLE long_enough (id INTEGER PRIMARY KEY, n TEXT);
+  WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000)
+  INSERT INTO long_enough SELECT x, 'n' || x FROM c;
+`;
 
 test('a file that is none opens nothing', async ({ page, app }) => {
   await page.getByText('SQLite', { exact: true }).click();
-  await page.getByLabel('File').fill(`${app.directory}/missing.sqlite`);
+  await page
+    .getByRole('textbox', { name: 'File', exact: true })
+    .fill(`${app.directory}/missing.sqlite`);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('missing.sqlite');
   await page.keyboard.press('Escape');
@@ -56,3 +64,13 @@ for (const [width, height] of [
     await expectAccessible(page);
   });
 }
+
+test('every action of a table can be reached in a narrow window', async ({ page, app }) => {
+  await page.setViewportSize({ width: 720, height: 480 });
+  await connect(page, app.database(many));
+  await openTable(page, 'long_enough');
+  for (const name of ['Count', 'First', 'Last', 'Add row', 'Export', 'Filter', 'Reload']) {
+    const button = page.locator('.status:visible').getByRole('button', { name, exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+});

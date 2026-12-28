@@ -2,7 +2,8 @@
 //! before anything is kept.
 
 use crate::browse::Browser;
-use crate::catalog::{Relation, TableColumn};
+use crate::catalog::{Relation, TableColumn, row_number};
+use crate::dump;
 use crate::session::{Engine, Problem, Result, Session};
 use crate::sql::quote::{Dialect, is_number, is_special};
 use crate::value::{Kind, Rows, Tag, unhex};
@@ -101,6 +102,9 @@ pub(crate) fn literal(
     if column.generated {
         return refuse("the server computes this column");
     }
+    if let Some(engine) = dialect.stands_for() {
+        return dump::literal(engine, column, input);
+    }
     match input {
         Input::Null if !column.nullable => refuse("cannot be NULL"),
         Input::Null => Ok("NULL".to_owned()),
@@ -184,6 +188,10 @@ impl Browser {
         typed: &[(usize, Input)],
         counted: Option<u64>,
     ) -> Option<String> {
+        if let (Some(_), None, Some(number)) = (dialect.copy_of, row, counted) {
+            // A copy gives the number of the row, which is not that of the column that counts.
+            return Some(format!("{} = {number}", row_number(&self.table.columns)?));
+        }
         let mut parts = Vec::new();
         for place in self.identity.as_ref()? {
             let column = &self.table.columns[*place];
@@ -194,12 +202,8 @@ impl Browser {
                 }
                 (None, Some(row)) => {
                     let (tag, cell) = self.cell(row, *place)?;
-                    let width = column
-                        .length
-                        .and_then(|length| usize::try_from(length).ok());
-                    dialect
-                        .cell(column.kind, width.unwrap_or(0), tag, Some(cell?))
-                        .ok()?
+                    let width = column.width();
+                    dialect.cell(column.kind, width, tag, Some(cell?)).ok()?
                 }
                 _ if column.counts => counted?.to_string(),
                 _ => return None,
@@ -339,10 +343,8 @@ impl Browser {
                 let Some((tag, Some(cell))) = self.cell(row, *place) else {
                     continue;
                 };
-                let width = column
-                    .length
-                    .and_then(|length| usize::try_from(length).ok());
-                let value = dialect.cell(column.kind, width.unwrap_or(0), tag, Some(cell))?;
+                let width = column.width();
+                let value = dialect.cell(column.kind, width, tag, Some(cell))?;
                 parts.push(format!("{} = {value}", dialect.name(name)));
             }
             if parts.len() == places.len() {
