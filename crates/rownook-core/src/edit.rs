@@ -109,6 +109,11 @@ impl Walk<'_> {
                 self.unknown.push(format!("{name}: too slow to count"));
                 return Ok(());
             }
+            Err(Problem::Server { code, .. }) => {
+                self.unknown
+                    .push(format!("{name}: the server refused to count ({code})"));
+                return Ok(());
+            }
             Err(problem) => return Err(problem),
         };
         if rows == 0 {
