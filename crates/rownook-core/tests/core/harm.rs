@@ -15,11 +15,10 @@ struct Peek {
 }
 
 impl Peek {
-    async fn start(connection: Value, password: &str, schema: Option<&str>) -> Self {
+    async fn start(input: Value, schema: Option<&str>) -> Self {
         let directory = tempfile::tempdir().expect("a directory");
         let store = Store::open(directory.path().join("store")).expect("a store");
         let (core, _) = Core::new(store, Box::new(Memory::default()), Vec::new());
-        let input = json!({ "connection": connection, "password": password });
         let opened = core.call("connect", input).await.expect("a connection");
         let workspace = opened["workspace"].clone();
         let mut input = json!({ "workspace": workspace });
@@ -46,12 +45,13 @@ impl Peek {
             "id": "a1", "name": place.name, "engine": engine, "port": place.port, "user": user,
             "read_only": read_only, "database": database,
         });
-        Self::start(connection, &place.password, None).await
+        let input = json!({ "connection": connection, "password": place.password });
+        Self::start(input, None).await
     }
 
     async fn file(path: &std::path::Path) -> Self {
         let connection = json!({ "id": "a1", "name": "f", "engine": "sqlite", "file": path });
-        Self::start(connection, "", Some("main")).await
+        Self::start(json!({ "connection": connection }), Some("main")).await
     }
 
     async fn run(&self, statement: &str) -> Value {
