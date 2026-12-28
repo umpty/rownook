@@ -8,7 +8,7 @@ mod tables;
 use crate::browse::{Browser, View};
 use crate::job::Job;
 use crate::session::{Problem, Result, Session};
-use crate::store::{Connection, Favourite, Store};
+use crate::store::{Connection, Favourite, Road, Store};
 use crate::value::{Column, Rows};
 use crate::workspace::{Workspace, hold};
 use serde::de::DeserializeOwned;
@@ -58,6 +58,15 @@ struct Query {
 }
 
 type Workspaces = Arc<Mutex<HashMap<u32, Arc<Workspace>>>>;
+/// The passphrases of keys and the passwords, by the question of `ssh`. Every tab has a connection of its own, and nobody wants to type the
+/// same one for each. They are only in memory, and only while something is open through SSH.
+#[derive(Default)]
+struct Phrases {
+    /// Not proven yet: the connection is still being opened.
+    typed: HashMap<String, String>,
+    known: HashMap<String, String>,
+}
+
 type Waiting = HashMap<u32, oneshot::Sender<Option<String>>>;
 
 /// Everything the program holds. One for the whole program.
@@ -73,6 +82,7 @@ pub struct Core {
     sheets: Mutex<HashMap<u32, Arc<Sheet>>>,
     queries: Mutex<HashMap<u32, Arc<Query>>>,
     questions: Mutex<Waiting>,
+    phrases: Mutex<Phrases>,
     /// Files that somebody chose in a dialog. The page knows them by a word, and can name no others.
     files: Mutex<HashMap<String, PathBuf>>,
     jobs: Mutex<HashMap<u32, Arc<Job>>>,
@@ -208,6 +218,7 @@ impl Core {
             sheets: Mutex::default(),
             queries: Mutex::default(),
             questions: Mutex::default(),
+            phrases: Mutex::default(),
             files: Mutex::default(),
             jobs: Mutex::default(),
             notices,
@@ -233,11 +244,32 @@ impl Core {
 
     /// Hands a question of SSH to the window and waits for the answer.
     pub async fn ask(&self, text: String, secret: bool) -> Option<String> {
+        // Codes that are used once are asked for in other words.
+        let is_phrase = secret
+            && (text.starts_with("Enter passphrase for ")
+                || text.trim_end().ends_with("'s password:"));
+        if is_phrase && let Some(known) = hold(&self.phrases).known.get(&text) {
+            return Some(known.clone());
+        }
         let id = self.number();
         let (sender, receiver) = oneshot::channel();
         hold(&self.questions).insert(id, sender);
+        let question = text.clone();
         let _ = self.notices.send(Notice::Question { id, text, secret });
-        receiver.await.ok().flatten()
+        let answer = receiver.await.ok().flatten()?;
+        if is_phrase {
+            hold(&self.phrases).typed.insert(question, answer.clone());
+        }
+        Some(answer)
+    }
+
+    /// Keeps the passphrases that opened a connection, and forgets those that did not.
+    fn settle(&self, is_open: bool) {
+        let mut phrases = hold(&self.phrases);
+        let typed = std::mem::take(&mut phrases.typed);
+        if is_open {
+            phrases.known.extend(typed);
+        }
     }
 
     /// Does what `name` says.
@@ -336,6 +368,7 @@ impl Core {
         };
         let was_empty = password.is_empty();
         let opened = Workspace::open(connection, password, self.asker.clone()).await;
+        self.settle(opened.is_ok());
         let workspace = match opened {
             Err(Problem::Server { code, message })
                 if was_empty && (code.starts_with("1045") || code == "28P01") =>
@@ -357,6 +390,10 @@ impl Core {
         });
         hold(&self.queries).retain(|_, query| !Arc::ptr_eq(&query.workspace, &workspace));
         workspace.close().await;
+        let is_ssh = |one: &Arc<Workspace>| one.connection.road == Road::Ssh;
+        if !hold(&self.workspaces).values().any(is_ssh) {
+            hold(&self.phrases).known.clear();
+        }
         Ok(Value::Null)
     }
 
@@ -381,5 +418,64 @@ impl Core {
             Some(texts) => answer(self.store.save_drafts(&drafts.id, texts)?),
             None => answer(self.store.drafts(&drafts.id)?),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nothing;
+
+    impl Secrets for Nothing {
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn delete(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_passphrase_is_asked_for_until_it_opened_a_connection() {
+        let directory = tempfile::tempdir().expect("a directory for tests");
+        let store = Store::open(directory.path().to_owned()).expect("a store");
+        let (core, mut notices) = Core::new(store, Box::new(Nothing), Vec::new());
+        let key = "Enter passphrase for key 'a': ";
+        let mut asked = async |text: &str, reply: &str| {
+            let question = core.ask(text.to_owned(), true);
+            let person = async {
+                let Some(Notice::Question { id, .. }) = notices.recv().await else {
+                    return;
+                };
+                let answer = json!({ "id": id, "answer": reply });
+                core.call("answer", answer).await.expect("an answer");
+            };
+            tokio::join!(question, person).0
+        };
+        assert_eq!(asked(key, "wrong").await.as_deref(), Some("wrong"));
+        core.settle(false);
+        assert_eq!(asked(key, "right").await.as_deref(), Some("right"));
+        assert_eq!(
+            asked("Verification code: ", "1").await.as_deref(),
+            Some("1")
+        );
+        core.settle(true);
+        assert_eq!(
+            asked("Verification code: ", "2").await.as_deref(),
+            Some("2")
+        );
+        // Nobody is asked any more.
+        assert_eq!(
+            core.ask(key.to_owned(), true).await.as_deref(),
+            Some("right")
+        );
+        let other = "me@host's password: ";
+        assert_eq!(asked(other, "b").await.as_deref(), Some("b"));
     }
 }

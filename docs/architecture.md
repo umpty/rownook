@@ -68,7 +68,7 @@ Saving goes through the file again. What was not changed is copied. A block with
 
 **After a sleep.** A connection that was quiet for twenty seconds is asked for a sign of life before it is used, and replaced when there is none. For a query tab the result then says that variables and temporary tables are gone. An open transaction that was lost is an error and never silent.
 
-**SSH.** `ssh -W` carries the connection over its input and output, so no port is open that others could use. Its questions come back through `SSH_ASKPASS`: `ssh` starts rownook once more, and that process hands the question over a socket that only the user can reach.
+**SSH.** `ssh -W` carries the connection over its input and output, so no port is open that others could use. Its questions come back through `SSH_ASKPASS`: `ssh` starts rownook once more, and that process hands the question over a socket that only the user can reach. A passphrase or password that opened a connection answers the same question of the next tab. It is only in memory, until the last connection through SSH is closed.
 
 ## Threats
 

@@ -22,7 +22,7 @@ The packages are not signed by Apple or Microsoft. macOS refuses the first start
 
 Fill in a connection and press return.
 
-- **Address, socket or SSH.** SSH runs the `ssh` of your system, so its keys, agent, configuration and known hosts work as they do in a terminal. No port is opened on your machine.
+- **Address, socket or SSH.** SSH runs the `ssh` of your system, so its keys, agent, configuration and known hosts work as they do in a terminal. No port is opened on your machine. The passphrase of a key and the password of SSH are asked for once, and forgotten when you disconnect.
 - **Encryption** is required, unless the server is on your own machine or behind SSH. A certificate that nobody vouches for is shown with its fingerprint, and you can trust that one. The bar at the top always says how the connection is protected.
 - **PostgreSQL** shows one database at a time, with its schemas in the list. Without a name it is the database of the user.
 - **Environment** colours the bar: red for production. There, every change asks once more.
