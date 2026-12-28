@@ -245,6 +245,15 @@ fn greeting(packet: &[u8]) -> Result<Greeting> {
     })
 }
 
+/// The random bytes of a server, without the zero that ends them for some ways to sign in. For others they are any
+/// bytes, so a zero at the end can belong to them.
+fn seed_of(bytes: &[u8]) -> &[u8] {
+    match bytes {
+        [seed @ .., 0] if matches!(seed.len(), 20 | 32) => seed,
+        seed => seed,
+    }
+}
+
 /// Whether the password may cross the road as it is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Privacy {
@@ -301,7 +310,7 @@ impl SignIn<'_> {
                 Some(0xFE) => {
                     let mut reader = Reader(&packet[1..]);
                     plugin = String::from_utf8_lossy(reader.text()).into_owned();
-                    seed = reader.0.strip_suffix(&[0]).unwrap_or(reader.0).to_vec();
+                    seed = seed_of(reader.0).to_vec();
                     let answer = self.first_answer(&plugin, &seed)?;
                     self.line.send(&answer).await?;
                 }
@@ -808,5 +817,20 @@ impl MySql {
         {
             let _ = line.command(QUIT, &[]).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_can_belong_to_the_random_bytes() {
+        let mut bytes = [7; 33];
+        bytes[31] = 0;
+        assert_eq!(seed_of(&bytes[..32]), &bytes[..32]);
+        bytes[32] = 0;
+        assert_eq!(seed_of(&bytes), &bytes[..32]);
+        assert_eq!(seed_of(&[&[7; 20][..], &[0]].concat()), &[7; 20]);
     }
 }
