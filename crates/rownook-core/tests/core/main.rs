@@ -4,6 +4,7 @@ mod commands;
 mod desk;
 mod dumps;
 mod files;
+mod harm;
 mod mysql;
 mod postgres;
 mod stranger;
