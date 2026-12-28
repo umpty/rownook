@@ -45,6 +45,16 @@ test('every row at once needs a second look', async ({ page, app }) => {
   await expect.poll(() => cells(page)).toEqual([['2']]);
 });
 
+test('a statement with a hidden text is never run without a question', async ({ page, app }) => {
+  await connect(page, app.database(shop));
+  await write(page, "SELECT '***' AS x;");
+  await page.keyboard.press('ControlOrMeta+Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading')).toHaveText('Run with a hidden text?');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Not run')).toBeVisible();
+});
+
 test('an error keeps what came before and names what did not run', async ({ page, app }) => {
   await connect(page, app.database(shop));
   await write(page, 'SELECT 1; SELECT nope; SELECT 3;');

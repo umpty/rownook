@@ -10,14 +10,17 @@
 )]
 #![cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]
 
-/// Makes the system ask `stay` before it ends the program. When it says `true`, the program stays.
+/// Makes the system ask `stay` before it ends the program. When it says `true`, the program stays. `false` when the
+/// system could not be made to ask, so that the program can say so.
 #[cfg(target_os = "macos")]
-pub fn install(stay: fn() -> bool) {
-    mac::install(stay);
+pub fn install(stay: fn() -> bool) -> bool {
+    mac::install(stay)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn install(_: fn() -> bool) {}
+pub fn install(_: fn() -> bool) -> bool {
+    true
+}
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -40,10 +43,10 @@ mod mac {
         }
     }
 
-    pub(super) fn install(stay: fn() -> bool) {
+    pub(super) fn install(stay: fn() -> bool) -> bool {
         let _ = STAY.set(stay);
         let Some(class) = AnyClass::get(c"TaoAppDelegateParent") else {
-            return;
+            return false;
         };
         // SAFETY: the function has the signature that the encoding `Q@:@` and the selector say, and a class lives
         // for as long as the program runs.
@@ -55,7 +58,16 @@ mod mac {
                 sel!(applicationShouldTerminate:),
                 method,
                 c"Q@:@".as_ptr(),
-            );
+            )
+            .as_bool()
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn says_so_when_the_class_is_not_there() {
+        assert!(!super::install(|| false));
     }
 }

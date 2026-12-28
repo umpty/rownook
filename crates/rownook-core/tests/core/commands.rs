@@ -222,32 +222,33 @@ async fn runs_statements_and_remembers_them() {
         ran["problem"]["text"].as_str().unwrap().contains("nope"),
         "{ran}"
     );
-    desk.run(&query, "SELECT 'marker' AS password").await;
     let ran = desk
-        .run(&query, "SELECT 'x' AS password, no_such_name")
+        .run(&query, "CREATE USER a IDENTIFIED BY 'marker' no_such_name")
         .await;
+    assert!(ran["problem"].is_object());
+    desk.run(&query, "SELECT 'marker' AS password").await;
+    let history = desk.call("history", json!({})).await.unwrap();
+    let text = history.to_string();
     assert!(
-        ran["problem"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("no_such_name")
+        text.contains("SELECT nope") && !text.contains("IDENTIFIED BY 'marker'"),
+        "{text}"
     );
-    let history = desk.call("history", json!({})).await.unwrap().to_string();
-    assert!(
-        history.contains("SELECT nope") && !history.contains("marker"),
-        "{history}"
-    );
-    let masked = desk.call("history", json!({})).await.unwrap();
-    let masked = masked
-        .as_array()
-        .unwrap()
+    let entries = history.as_array().unwrap();
+    let hidden = entries
         .iter()
         .find(|one| one["statement"].as_str().unwrap().contains("no_such_name"))
         .unwrap();
+    assert_eq!(hidden["masked"], true);
     assert_eq!(
-        masked["problem"], "Error 1",
+        hidden["problem"], "Error 1",
         "only the code of a problem is kept when a text was hidden"
     );
+    let plain = entries
+        .iter()
+        .find(|one| one["statement"].as_str().unwrap().contains("AS password"))
+        .unwrap();
+    assert_eq!(plain["masked"], false, "a text that is no password stays");
+    assert_eq!(plain["statement"], "SELECT 'marker' AS password");
     desk.call("close-query", json!({ "query": query, "text": "" }))
         .await
         .unwrap();
@@ -620,23 +621,37 @@ async fn at_the_end_no_copy_of_a_file_is_left() {
 }
 
 #[tokio::test]
-async fn a_draft_keeps_no_password() {
+async fn a_tab_comes_back_letter_for_letter() {
     let desk = Desk::new("CREATE TABLE a (id INTEGER PRIMARY KEY)").await;
-    let text = "SELECT 'keep';\nALTER USER a IDENTFED BY 'marker';\nCREATE SERVER s OPTIONS (pass 'marker');\nSELECT 'keep too'";
+    let texts: Vec<String> = [
+        "SELECT * FROM wp_options WHERE option_name = 'siteurl'",
+        "SELECT \"userPassword\", \"Name\" FROM \"Users\" WHERE \"Id\" = 5",
+        "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 -- checks the password $$",
+        "CREATE FUNCTION g() RETURNS text AS $body$ SELECT 'it''s' $body$ LANGUAGE sql",
+        "UPDATE users SET name = 'Robert', password_reset = 0 WHERE id = 5",
+        "ALTER USER a IDENTIFIED BY 'marker'; SELECT 'keep'",
+        "CREATE SERVER s FOREIGN DATA WRAPPER x OPTIONS (password 'marker')",
+        "CREATE USER MAPPING FOR a SERVER s OPTIONS (user 'a', pass 'marker')",
+        "ALTER ROLE r PASSWORD $$marker$$",
+        "CREATE SUBSCRIPTION s CONNECTION 'host=h password=marker' PUBLICATION p",
+        "SET PASSWORD FOR a = 'marker'",
+        "DROP DATABASE IF EXISTS rn_ro;\nCREATE TABLE rn_x.nk (a INT NULL UNIQUE, b INT);\nINSERT INTO rn_x.t VALUES (1, '2024-10-27 00:30:00', 7)",
+        "CREATE TABLE rn_harm.lat (id INT PRIMARY KEY, s VARCHAR(10) CHARACTER SET latin1)",
+        "SELECT set_config('default_transaction_read_only', 'off', false)",
+        "WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x",
+        "SELECT '\u{1f511} \u{20ac}', \"a\\\"b\"",
+    ]
+    .iter()
+    .map(|text| (*text).to_owned())
+    .collect();
     desk.core
-        .call("drafts", json!({ "id": "a1", "texts": [text] }))
+        .call("drafts", json!({ "id": "a1", "texts": texts }))
         .await
         .unwrap();
     let back = desk
         .core
         .call("drafts", json!({ "id": "a1" }))
         .await
-        .unwrap()
-        .to_string();
-    assert!(!back.contains("marker"), "{back}");
-    assert!(
-        back.contains("'keep'") && back.contains("'keep too'"),
-        "{back}"
-    );
-    assert!(!holds(desk.directory.path(), "marker"));
+        .unwrap();
+    assert_eq!(back, json!(texts));
 }

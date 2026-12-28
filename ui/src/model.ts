@@ -302,6 +302,7 @@ export const historyEntries = z.array(
     statement: z.string(),
     milliseconds: z.number(),
     problem: z.string().nullable(),
+    masked: z.boolean().default(false),
   }),
 );
 

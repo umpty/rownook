@@ -47,7 +47,7 @@ A Mac has ⌘ in place of Ctrl.
 
 A click on a column sorts by it, with shift by several. The menu of a cell goes to the rows it refers to, and to those that refer to it.
 
-What you change stays yours until you save. Then you see every statement, the key of each row, and what goes along: rows that a foreign key deletes in other tables, followed from table to table, and triggers. What cannot be counted is named. Each statement goes by a unique key, is refused when somebody else changed the row in the meantime, and has to change exactly one row. If one fails, none is kept. Quitting or closing a window asks every time while something is not saved. A table without a unique key can only be read. So is a row that a `TIMESTAMP` in its key cannot name, because the hour comes twice in the time zone of MySQL or MariaDB.
+What you change stays yours until you save. Then you see every statement, the key of each row, and what goes along: rows that a foreign key deletes in other tables, followed from table to table, and triggers. What cannot be counted is named. MySQL and MariaDB show no table that the user may not read, so rows there are not named. Each statement goes by a unique key, is refused when somebody else changed the row in the meantime, and has to change exactly one row. If one fails, none is kept. Quitting or closing a window asks every time while something is not saved. A table without a unique key can only be read. So is a row that a `TIMESTAMP` in its key cannot name, because the hour comes twice in the time zone of MySQL or MariaDB.
 
 Values are shown as the server has them, with every digit. `NULL`, an empty text and the text NULL look different, and characters that cannot be seen get a sign.
 
@@ -61,7 +61,7 @@ Values are shown as the server has them, with every digit. `NULL`, an empty text
 | Ctrl T, Ctrl W | New tab, close tab |
 | Ctrl P | Find a table |
 
-`UPDATE` and `DELETE` without a condition and `TRUNCATE` ask first and say how many rows it is about. `DROP` asks first too, and so does the same inside `EXPLAIN ANALYZE`, `ANALYZE`, `SET STATEMENT` or `WITH`, and what cannot be read. **Keep** saves a query, and **Library** lists those you kept and those you ran. A tab has a connection of its own, and shows when a transaction is open. Texts are saved while you write. Statements with a password are kept without their texts, in the history and in those saved texts, and the history keeps only the code of a problem of such a statement.
+`UPDATE` and `DELETE` without a condition and `TRUNCATE` ask first and say how many rows it is about. `DROP` asks first too The same holds inside `EXPLAIN ANALYZE`, `ANALYZE`, `SET STATEMENT` and `WITH`, and for an `EXPLAIN ANALYZE` that cannot be read. `DO`, `MERGE`, `COPY (DELETE ...)` and compound blocks are not looked into. **Keep** saves a query, and **Library** lists those you kept and those you ran. A tab has a connection of its own, and shows when a transaction is open. Texts are saved while you write, exactly as written, in a file that only you can read: a password in an open tab is in that file. In the history, the text after `IDENTIFIED BY`, `PASSWORD`, `AS` or `WITH` in a statement about users, roles, servers or subscriptions is kept as `'***'`, and a problem of such a statement only by its code. Only statements the program recognises are covered. A statement from the history with a hidden text asks before it runs.
 
 ### SQL files
 

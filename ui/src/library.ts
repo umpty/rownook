@@ -69,9 +69,15 @@ export async function openLibrary(use: (statement: string) => void): Promise<voi
         ),
       ...past
         .slice(0, most)
-        .map(({ at, connection, schema, statement, problem }) =>
+        .map(({ at, connection, schema, statement, problem, masked }) =>
           line(
-            [moment(at), connection, schema, problem ? 'failed' : undefined]
+            [
+              moment(at),
+              connection,
+              schema,
+              problem ? 'failed' : undefined,
+              masked ? 'text hidden' : undefined,
+            ]
               .filter(Boolean)
               .join(', '),
             statement,

@@ -623,6 +623,7 @@ export class Workspace {
     } else if (item === 'close' && !this.#isClosing) {
       this.#isClosing = true;
       try {
+        await call('asking', {}, nothing);
         if (await this.#mayClose(this.#open, this.#isAhead)) {
           await this.#writeDrafts();
           await call('close-window', {}, nothing);

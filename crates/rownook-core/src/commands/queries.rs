@@ -328,6 +328,7 @@ fn history_entry(
         connection: connection.to_owned(),
         schema: schema.map(str::to_owned),
         statement: kept,
+        masked: is_hidden,
         milliseconds,
         problem: problem.map(|problem| {
             if is_hidden {
