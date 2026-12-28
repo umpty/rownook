@@ -36,6 +36,9 @@ type Result = {
   readonly part: Ran['parts'][number] | undefined;
 };
 
+/** What stands in a statement of the history where a password was. */
+const hidden = "'***'";
+
 const dangers: Readonly<Record<'update' | 'delete' | 'truncate' | 'drop', string>> = {
   update: 'Change every row of',
   delete: 'Delete every row of',
@@ -164,7 +167,8 @@ export class QueryView {
 
   async #confirm(statement: Statement): Promise<boolean> {
     const isProduction = this.#where.environment === 'production';
-    if (statement.danger === null && !(isProduction && statement.effect === 'write')) {
+    const isHidden = statement.text.includes(hidden);
+    if (statement.danger === null && !isHidden && !(isProduction && statement.effect === 'write')) {
       return true;
     }
     const { danger, target } = statement;
@@ -175,7 +179,9 @@ export class QueryView {
     }
     const what =
       danger === null
-        ? 'Change production?'
+        ? isHidden
+          ? 'Run with a hidden text?'
+          : 'Change production?'
         : danger === 'unsure'
           ? 'Run what cannot be read?'
           : `${dangers[danger]} ${target ?? 'the database'}?`;

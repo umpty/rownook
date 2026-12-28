@@ -121,6 +121,9 @@ pub struct Entry {
     pub milliseconds: u64,
     #[serde(default)]
     pub problem: Option<String>,
+    /// A text in the statement was hidden.
+    #[serde(default)]
+    pub masked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +382,7 @@ mod tests {
             statement: "SELECT 1".to_owned(),
             milliseconds: 1,
             problem: None,
+            masked: false,
         };
         for at in 0..6100 {
             store.remember(&entry(at)).unwrap();

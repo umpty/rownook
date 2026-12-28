@@ -53,6 +53,19 @@ impl Peek {
         Self::start(input, None).await
     }
 
+    async fn limited(engine: &str, place: &Place, user: &str, password: &str) -> Self {
+        let database = if engine == "postgres" { "postgres" } else { "" };
+        let connection = json!({
+            "id": "a1", "name": place.name, "engine": engine, "port": place.port, "user": user,
+            "database": database,
+        });
+        Self::start(
+            json!({ "connection": connection, "password": password }),
+            None,
+        )
+        .await
+    }
+
     async fn file(path: &std::path::Path) -> Self {
         let connection = json!({ "id": "a1", "name": "f", "engine": "sqlite", "file": path });
         Self::start(json!({ "connection": connection }), Some("main")).await
@@ -558,4 +571,89 @@ async fn a_number_that_loses_digits_in_sqlite_is_reported() {
         .await
         .unwrap();
     assert_eq!(applied["applied"]["altered"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs servers"]
+async fn a_count_that_the_server_refuses_never_stops_a_change() {
+    for (engine, start) in [("mysql", "m"), ("postgres", "p")] {
+        for place in places(start) {
+            let root = Peek::new(engine, &place, false).await;
+            let (make, drop, user) = if engine == "mysql" {
+                (
+                    "CREATE DATABASE rn_deny",
+                    "DROP DATABASE IF EXISTS rn_deny",
+                    "CREATE USER 'rn_few'@'%' IDENTIFIED BY 'only-for-tests'",
+                )
+            } else {
+                (
+                    "CREATE SCHEMA rn_deny",
+                    "DROP SCHEMA IF EXISTS rn_deny CASCADE",
+                    "CREATE ROLE rn_few LOGIN PASSWORD 'only-for-tests'",
+                )
+            };
+            root.ok(drop).await;
+            if engine == "mysql" {
+                root.ok("DROP USER IF EXISTS 'rn_few'@'%'").await;
+            } else {
+                root.ok("DROP ROLE IF EXISTS rn_few").await;
+            }
+            root.ok(make).await;
+            root.ok(user).await;
+            for statement in [
+                "CREATE TABLE rn_deny.c1 (id INT PRIMARY KEY)",
+                "CREATE TABLE rn_deny.c2 (id INT PRIMARY KEY, p INT, FOREIGN KEY (p) REFERENCES rn_deny.c1 (id) ON DELETE CASCADE)",
+                "CREATE TABLE rn_deny.c3 (id INT PRIMARY KEY, p INT, FOREIGN KEY (p) REFERENCES rn_deny.c2 (id) ON DELETE CASCADE)",
+                "INSERT INTO rn_deny.c1 VALUES (1), (2)",
+                "INSERT INTO rn_deny.c2 VALUES (1, 1), (2, 2)",
+                "INSERT INTO rn_deny.c3 VALUES (1, 1), (2, 1), (3, 2)",
+            ] {
+                root.ok(statement).await;
+            }
+            let grants: &[&str] = if engine == "mysql" {
+                &[
+                    "GRANT SELECT, DELETE ON rn_deny.c1 TO 'rn_few'@'%'",
+                    "GRANT SELECT, DELETE ON rn_deny.c2 TO 'rn_few'@'%'",
+                ]
+            } else {
+                &[
+                    "GRANT USAGE ON SCHEMA rn_deny TO rn_few",
+                    "GRANT SELECT, UPDATE, DELETE ON rn_deny.c1, rn_deny.c2 TO rn_few",
+                ]
+            };
+            for grant in grants {
+                root.ok(grant).await;
+            }
+            let few = Peek::limited(engine, &place, "rn_few", "only-for-tests").await;
+            let plan = few.plan_delete("rn_deny", "c1", 0).await;
+            if engine == "postgres" {
+                assert!(
+                    plan["unknown"].to_string().contains("c3"),
+                    "{engine}: {plan}"
+                );
+            }
+            assert_eq!(
+                plan["along"][0]["table"]
+                    .as_str()
+                    .unwrap()
+                    .rsplit('.')
+                    .next(),
+                Some("c2")
+            );
+            few.apply(
+                "rn_deny",
+                "c1",
+                vec![json!({ "action": "delete", "row": 0 })],
+            )
+            .await
+            .unwrap();
+            assert_eq!(root.rows("SELECT COUNT(*) FROM rn_deny.c3").await, ["1"]);
+            root.ok(drop).await;
+            if engine == "mysql" {
+                root.ok("DROP USER 'rn_few'@'%'").await;
+            } else {
+                root.ok("DROP ROLE rn_few").await;
+            }
+        }
+    }
 }

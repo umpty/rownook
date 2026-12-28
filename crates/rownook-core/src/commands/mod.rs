@@ -415,13 +415,7 @@ impl Core {
 
     fn drafts(&self, drafts: Drafts) -> Result<Value> {
         match drafts.texts {
-            Some(texts) => {
-                let texts = texts
-                    .iter()
-                    .map(|text| crate::sql::classify::draft_without_secrets(text))
-                    .collect();
-                answer(self.store.save_drafts(&drafts.id, texts)?)
-            }
+            Some(texts) => answer(self.store.save_drafts(&drafts.id, texts)?),
             None => answer(self.store.drafts(&drafts.id)?),
         }
     }

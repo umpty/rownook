@@ -600,6 +600,14 @@ impl<'a> Reader<'a> {
             self.take_symbol(",");
         }
         self.take_symbol(")");
+        let mut names = std::collections::BTreeSet::new();
+        if !columns
+            .iter()
+            .all(|column| names.insert(column.name.to_lowercase()))
+        {
+            // A server would refuse it, so nothing of it is built on.
+            return None;
+        }
         let mut definition = Definition {
             table: Table {
                 schema,
