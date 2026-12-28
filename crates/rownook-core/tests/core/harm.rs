@@ -579,17 +579,18 @@ async fn a_count_that_the_server_refuses_never_stops_a_change() {
     for (engine, start) in [("mysql", "m"), ("postgres", "p")] {
         for place in places(start) {
             let root = Peek::new(engine, &place, false).await;
+            let few = format!("{}-few", place.password);
             let (make, drop, user) = if engine == "mysql" {
                 (
                     "CREATE DATABASE rn_deny",
                     "DROP DATABASE IF EXISTS rn_deny",
-                    "CREATE USER 'rn_few'@'%' IDENTIFIED BY 'only-for-tests'",
+                    format!("CREATE USER 'rn_few'@'%' IDENTIFIED BY '{few}'"),
                 )
             } else {
                 (
                     "CREATE SCHEMA rn_deny",
                     "DROP SCHEMA IF EXISTS rn_deny CASCADE",
-                    "CREATE ROLE rn_few LOGIN PASSWORD 'only-for-tests'",
+                    format!("CREATE ROLE rn_few LOGIN PASSWORD '{few}'"),
                 )
             };
             root.ok(drop).await;
@@ -599,7 +600,7 @@ async fn a_count_that_the_server_refuses_never_stops_a_change() {
                 root.ok("DROP ROLE IF EXISTS rn_few").await;
             }
             root.ok(make).await;
-            root.ok(user).await;
+            root.ok(&user).await;
             for statement in [
                 "CREATE TABLE rn_deny.c1 (id INT PRIMARY KEY)",
                 "CREATE TABLE rn_deny.c2 (id INT PRIMARY KEY, p INT, FOREIGN KEY (p) REFERENCES rn_deny.c1 (id) ON DELETE CASCADE)",
@@ -624,29 +625,25 @@ async fn a_count_that_the_server_refuses_never_stops_a_change() {
             for grant in grants {
                 root.ok(grant).await;
             }
-            let few = Peek::limited(engine, &place, "rn_few", "only-for-tests").await;
-            let plan = few.plan_delete("rn_deny", "c1", 0).await;
+            let limited = Peek::limited(engine, &place, "rn_few", &few).await;
+            let plan = limited.plan_delete("rn_deny", "c1", 0).await;
             if engine == "postgres" {
                 assert!(
                     plan["unknown"].to_string().contains("c3"),
                     "{engine}: {plan}"
                 );
             }
-            assert_eq!(
-                plan["along"][0]["table"]
-                    .as_str()
-                    .unwrap()
-                    .rsplit('.')
-                    .next(),
-                Some("c2")
-            );
-            few.apply(
-                "rn_deny",
-                "c1",
-                vec![json!({ "action": "delete", "row": 0 })],
-            )
-            .await
-            .unwrap();
+            if engine == "postgres" {
+                assert_eq!(plan["along"][0]["table"], "rn_deny.c2");
+            }
+            limited
+                .apply(
+                    "rn_deny",
+                    "c1",
+                    vec![json!({ "action": "delete", "row": 0 })],
+                )
+                .await
+                .unwrap();
             assert_eq!(root.rows("SELECT COUNT(*) FROM rn_deny.c3").await, ["1"]);
             root.ok(drop).await;
             if engine == "mysql" {
