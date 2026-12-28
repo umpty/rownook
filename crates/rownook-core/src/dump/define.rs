@@ -460,6 +460,10 @@ impl<'a> Reader<'a> {
             collation: None,
             comment: String::new(),
         };
+        if engine.is_mysql() && matches!(word.as_str(), "nvarchar" | "nchar") {
+            // The national character set is this one, whatever the table has.
+            column.collation = Some("utf8mb3".to_owned());
+        }
         let mut default = Default::Missing;
         let key = |primary: bool| {
             Later::Key(Key {
@@ -495,7 +499,12 @@ impl<'a> Reader<'a> {
                 let set = self.name();
                 column.collation = column.collation.or(set);
             } else if engine.is_mysql() && self.take("binary") {
-                "binary".clone_into(column.collation.get_or_insert_default());
+                let set = column
+                    .collation
+                    .as_deref()
+                    .and_then(|name| name.split('_').next());
+                column.collation =
+                    Some(set.map_or("binary".to_owned(), |set| format!("{set}_bin")));
             } else if self.take("comment") {
                 column.comment = self.quoted().unwrap_or_default();
             } else if self.take("references") {
@@ -960,7 +969,11 @@ mod tests {
             .collect();
         assert_eq!(
             collations,
-            [Some("utf8mb4_bin"), Some("binary"), Some("utf8mb4_bin")]
+            [
+                Some("utf8mb4_bin"),
+                Some("utf8mb3_bin"),
+                Some("utf8mb4_bin")
+            ]
         );
     }
 

@@ -3,7 +3,7 @@
 use super::copy::dialect;
 use super::define::Default;
 use super::load::{default_text, now, value_of};
-use super::value::Stored;
+use super::value::{Stored, to_latin};
 use crate::catalog::TableColumn;
 use crate::edit::Input;
 use crate::session::{Engine, Problem, Result};
@@ -139,11 +139,25 @@ fn without_zone(text: &str) -> &str {
         .map_or(text, |at| text[..clock + at].trim_end())
 }
 
+/// Whether the character set of a column has every letter of a text. The name of an order starts with that of its set.
+fn has_letters(column: &TableColumn, text: &str) -> bool {
+    let order = column.collation.as_deref().unwrap_or_default();
+    match order.split('_').next().unwrap_or_default() {
+        "utf8" | "utf8mb3" | "ucs2" => text.chars().all(|letter| u32::from(letter) <= 0xFFFF),
+        "latin1" => to_latin(text).is_some(),
+        "ascii" => text.is_ascii(),
+        _ => true,
+    }
+}
+
 fn fits(engine: Engine, column: &TableColumn, text: &str) -> Result<(), String> {
     let is_mysql = engine.is_mysql();
     let is_moment = matches!(column.kind, Kind::Date | Kind::DateTime | Kind::Timestamp);
     if engine == Engine::Postgres && is_moment && (is_special(text) || text.ends_with(" BC")) {
         return Ok(());
+    }
+    if is_mysql && matches!(column.kind, Kind::Text | Kind::Choice) && !has_letters(column, text) {
+        return Err("its character set does not have every letter of this".to_owned());
     }
     let bad = |is_good: bool, what: &str| {
         if is_good {
@@ -368,6 +382,26 @@ mod tests {
             };
             let found = literal(engine, &one, &Input::Text(text.to_owned()));
             assert_eq!(found.is_ok(), is_good, "{type_name} {text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_column_takes_only_letters_that_it_has() {
+        for (order, text, is_good) in [
+            (Some("utf8mb3"), "\u{e9}\u{20ac}", true),
+            (Some("utf8_general_ci"), "\u{1f511}", false),
+            (Some("utf8mb4_bin"), "\u{1f511}", true),
+            (Some("latin1_swedish_ci"), "\u{e9}\u{20ac}", true),
+            (Some("latin1"), "\u{142}", false),
+            (Some("ascii"), "\u{e9}", false),
+            (None, "\u{1f511}", true),
+        ] {
+            let one = TableColumn {
+                collation: order.map(str::to_owned),
+                ..column("c", Kind::Text)
+            };
+            let found = literal(Engine::MySql, &one, &Input::Text(text.to_owned()));
+            assert_eq!(found.is_ok(), is_good, "{order:?} {text}");
         }
     }
 

@@ -54,7 +54,7 @@ fn from_latin(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn to_latin(text: &str) -> Option<Vec<u8>> {
+pub(super) fn to_latin(text: &str) -> Option<Vec<u8>> {
     text.chars()
         .map(|letter| {
             let code = u32::from(letter);

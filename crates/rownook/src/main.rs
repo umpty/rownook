@@ -347,6 +347,9 @@ fn choose(app: &AppHandle, item: &str) {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
+    // macOS gives a program 256 open files, and each database of a SQL file takes some.
+    #[cfg(unix)]
+    rlimit::increase_nofile_limit(4096)?;
     // Pipes and sockets belong to the runtime from the start.
     let _guard = tauri::async_runtime::handle().inner().enter();
     let listener = askpass::Listener::open(rownook_core::commands::token()?)?;

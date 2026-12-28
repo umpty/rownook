@@ -1,3 +1,4 @@
+.cargo/config.toml
+.github/dependabot.yml
 .github/workflows/ci.yml
 .github/workflows/release.yml
-.github/dependabot.yml
