@@ -1,0 +1,15 @@
+[package]
+name = "rownook-terminate"
+description = "Lets the program refuse to end when the system asks for it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+
+[lints]
+workspace = true

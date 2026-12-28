@@ -1,4 +1,4 @@
-UNCOVERED := crates.rownook.src.|crates.rownook-core.examples.|crates.rownook-core.src.(tunnel|workspace|catalog.(mysql|postgres)|export.postgres|wire.(auth|flow|mysql|postgres|target|tls))\.rs$$
+UNCOVERED := crates.rownook.src.|crates.rownook-terminate.src.|crates.rownook-core.examples.|crates.rownook-core.src.(tunnel|workspace|catalog.(mysql|postgres)|export.postgres|wire.(auth|flow|mysql|postgres|target|tls))\.rs$$
 SERVERS ?= mysql:8.4 mariadb:11.8 postgres:18
 
 .PHONY: check-interface test-servers servers bundle bundle-linux bundle-macos bundle-windows

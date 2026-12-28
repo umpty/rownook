@@ -16,6 +16,7 @@ arboard.workspace = true
 keyring-core.workspace = true
 rfd.workspace = true
 rownook-core.workspace = true
+rownook-terminate.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
 tokio.workspace = true
