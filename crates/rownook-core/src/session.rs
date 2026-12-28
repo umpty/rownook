@@ -122,6 +122,14 @@ impl Problem {
         }
     }
 
+    /// What may be kept of a problem when the statement had a secret in it: a server repeats the text near the mistake.
+    pub fn without_words(&self) -> String {
+        match self {
+            Self::Server { code, .. } => format!("Error {code}"),
+            _ => "Not done".to_owned(),
+        }
+    }
+
     pub fn is_connection_gone(&self) -> bool {
         matches!(self, Self::Lost { .. } | Self::Garbled { .. })
     }

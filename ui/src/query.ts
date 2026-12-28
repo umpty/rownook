@@ -36,12 +36,12 @@ type Result = {
   readonly part: Ran['parts'][number] | undefined;
 };
 
-const dangers = {
+const dangers: Readonly<Record<'update' | 'delete' | 'truncate' | 'drop', string>> = {
   update: 'Change every row of',
   delete: 'Delete every row of',
   truncate: 'Empty',
-  drop: 'Remove from',
-} as const;
+  drop: 'Drop',
+};
 
 /** How long to wait before an order to stop is given again. */
 const repeat = 200;
@@ -169,18 +169,22 @@ export class QueryView {
     }
     const { danger, target } = statement;
     let count: number | null = null;
-    if (danger !== null && danger !== 'drop' && target !== null) {
+    if (danger !== null && danger !== 'drop' && danger !== 'unsure' && target !== null) {
       const input = { query: this.#query, target };
       count = await call('reach', input, z.number().nullable()).catch(() => null);
     }
     const what =
-      danger === null ? 'Change production?' : `${dangers[danger]} ${target ?? 'the database'}?`;
+      danger === null
+        ? 'Change production?'
+        : danger === 'unsure'
+          ? 'Run what cannot be read?'
+          : `${dangers[danger]} ${target ?? 'the database'}?`;
     const answer = await ask({
       title: what,
       isWide: true,
       body: [
         isProduction ? el('p', { class: 'warning' }, 'Production') : undefined,
-        danger === null || danger === 'drop'
+        danger === null || danger === 'drop' || danger === 'unsure'
           ? undefined
           : el('p', { class: 'warning' }, count === null ? 'All rows, not counted' : rows(count)),
         el('pre', { class: 'create' }, statement.text),

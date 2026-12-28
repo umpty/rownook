@@ -8,7 +8,8 @@ use crate::session::{Engine, Problem, Result, Session};
 use crate::sql::quote::{Dialect, is_number, is_special};
 use crate::value::{Kind, Rows, Tag, unhex};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 /// What somebody put in a cell.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -52,6 +53,118 @@ pub struct Step {
     pub statement: String,
 }
 
+/// How long following the relations may take, and how deep it may go.
+const PATIENCE: Duration = Duration::from_secs(5);
+const DEEPEST: usize = 12;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    Delete,
+    Update,
+}
+
+impl Rule {
+    fn of(self, relation: &Relation) -> &str {
+        match self {
+            Self::Delete => &relation.on_delete,
+            Self::Update => &relation.on_update,
+        }
+    }
+}
+
+fn is_silent(rule: &str) -> bool {
+    matches!(rule, "RESTRICT" | "NO ACTION" | "")
+}
+
+/// Follows the rules of relations from table to table.
+struct Walk<'a> {
+    session: &'a Session,
+    kind: Rule,
+    deadline: Instant,
+    seen: BTreeSet<(String, String)>,
+    found: Vec<Along>,
+    unknown: Vec<String>,
+}
+
+impl Walk<'_> {
+    /// Counts the rows of the table of `relation` that `condition` names, and goes on to what depends on them.
+    async fn visit(&mut self, relation: &Relation, condition: String, depth: usize) -> Result<()> {
+        let dialect = self.session.dialect();
+        let name = format!("{}.{}", relation.schema, relation.table);
+        let table = dialect.table(Some(&relation.schema), &relation.table);
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        let statement = format!("SELECT COUNT(*) FROM {table} WHERE {condition}");
+        let counting = self.session.texts(&statement);
+        let mut counting = std::pin::pin!(counting);
+        let answer = tokio::select! {
+            answer = &mut counting => answer,
+            () = tokio::time::sleep(left) => tokio::join!(counting, self.session.stop()).0,
+        };
+        let rows = match answer {
+            Ok(rows) => rows
+                .first()
+                .and_then(|row| row.first()?.as_deref()?.parse::<u64>().ok())
+                .ok_or_else(|| Problem::garbled("no count"))?,
+            Err(Problem::Stopped) => {
+                self.unknown.push(format!("{name}: too slow to count"));
+                return Ok(());
+            }
+            Err(problem) => return Err(problem),
+        };
+        if rows == 0 {
+            return Ok(());
+        }
+        self.found.push(Along {
+            table: name.clone(),
+            rows,
+            rule: self.kind.of(relation).to_owned(),
+        });
+        if self.kind.of(relation) != "CASCADE" {
+            return Ok(());
+        }
+        if !self
+            .seen
+            .insert((relation.schema.clone(), relation.table.clone()))
+        {
+            self.unknown.push(format!(
+                "{name}: cascades into itself or back, not counted further"
+            ));
+            return Ok(());
+        }
+        if depth >= DEEPEST || Instant::now() >= self.deadline {
+            self.unknown
+                .push(format!("{name}: has cascades of its own, not counted"));
+            return Ok(());
+        }
+        let Ok(next) = self.session.table(&relation.schema, &relation.table).await else {
+            self.unknown
+                .push(format!("{name}: has cascades of its own, not counted"));
+            return Ok(());
+        };
+        for inner in &next.incoming {
+            if is_silent(self.kind.of(inner)) {
+                continue;
+            }
+            let columns = |names: &[String]| {
+                names
+                    .iter()
+                    .map(|name| dialect.name(name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let nested = format!(
+                "({}) IN (SELECT {} FROM {table} WHERE {condition})",
+                columns(&inner.columns),
+                columns(&inner.other_columns),
+            );
+            Box::pin(self.visit(inner, nested, depth + 1)).await?;
+        }
+        self.seen
+            .remove(&(relation.schema.clone(), relation.table.clone()));
+        Ok(())
+    }
+}
+
 /// Rows of another table that go along.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Along {
@@ -66,6 +179,8 @@ pub struct Plan {
     pub table: String,
     pub steps: Vec<Step>,
     pub along: Vec<Along>,
+    /// What goes along as well, but could not be counted.
+    pub unknown: Vec<String>,
     /// Programs in the database that run by themselves.
     pub triggers: Vec<String>,
     /// When one step fails, the others are taken back.
@@ -304,39 +419,33 @@ impl Browser {
             .collect()
     }
 
-    /// The rows of another table that go along when the rows of `changes` go or get another key.
-    async fn along(
+    /// The condition on the other table for the rows that go along when the rows of `changes` go or get another key.
+    fn ways(
         &self,
-        session: &Session,
+        dialect: Dialect,
         relation: &Relation,
         changes: &[Change],
-    ) -> Result<Option<Along>> {
-        let dialect = session.dialect();
+        kind: Rule,
+    ) -> Result<Vec<String>> {
         let places = relation
             .other_columns
             .iter()
             .map(|name| self.column_of(name))
             .collect::<Result<Vec<usize>>>()?;
-        let is_silent = |rule: &str| matches!(rule, "RESTRICT" | "NO ACTION" | "");
-        let mut rule = "";
         let mut ways = Vec::new();
         for change in changes {
-            let (row, wanted) = match change {
-                Change::Delete { row } => (*row, relation.on_delete.as_str()),
-                Change::Update { row, values }
+            let row = match (change, kind) {
+                (Change::Delete { row }, Rule::Delete) => *row,
+                (Change::Update { row, values }, Rule::Update)
                     if relation
                         .other_columns
                         .iter()
                         .any(|name| values.contains_key(name)) =>
                 {
-                    (*row, relation.on_update.as_str())
+                    *row
                 }
                 _ => continue,
             };
-            if is_silent(wanted) {
-                continue;
-            }
-            rule = wanted;
             let mut parts = Vec::new();
             for (place, name) in places.iter().zip(&relation.columns) {
                 let column = &self.table.columns[*place];
@@ -351,34 +460,94 @@ impl Browser {
                 ways.push(format!("({})", parts.join(" AND ")));
             }
         }
-        if ways.is_empty() {
-            return Ok(None);
+        Ok(ways)
+    }
+
+    /// The rows of other tables that go along when the rows of `changes` go or get another key, as far as the
+    /// relations lead. What could not be counted is named.
+    async fn along(
+        &self,
+        session: &Session,
+        relation: &Relation,
+        changes: &[Change],
+    ) -> Result<(Vec<Along>, Vec<String>)> {
+        let dialect = session.dialect();
+        let mut found = Vec::new();
+        let mut unknown = Vec::new();
+        for kind in [Rule::Delete, Rule::Update] {
+            let rule = kind.of(relation);
+            if is_silent(rule) {
+                continue;
+            }
+            let ways = self.ways(dialect, relation, changes, kind)?;
+            if ways.is_empty() {
+                continue;
+            }
+            let mut walk = Walk {
+                session,
+                kind,
+                deadline: Instant::now() + PATIENCE,
+                seen: BTreeSet::from([(self.table.schema.clone(), self.table.name.clone())]),
+                found: Vec::new(),
+                unknown: Vec::new(),
+            };
+            walk.visit(relation, ways.join(" OR "), 0).await?;
+            found.extend(walk.found);
+            unknown.extend(walk.unknown);
         }
-        let answer = session
-            .texts(&format!(
-                "SELECT COUNT(*) FROM {} WHERE {}",
-                dialect.table(Some(&relation.schema), &relation.table),
-                ways.join(" OR ")
-            ))
-            .await?;
-        let rows = answer
-            .first()
-            .and_then(|row| row.first()?.as_deref()?.parse().ok())
-            .ok_or_else(|| Problem::garbled("no count"))?;
-        Ok((rows > 0).then(|| Along {
-            table: format!("{}.{}", relation.schema, relation.table),
-            rows,
-            rule: rule.to_owned(),
-        }))
+        Ok((found, unknown))
+    }
+
+    /// A `TIMESTAMP` in a key is told in the zone of the connection, and an hour that comes twice there names two rows.
+    async fn refuse_twice(&self, session: &Session, changes: &[Change]) -> Result<()> {
+        let dialect = session.dialect();
+        let Some(identity) = self.identity.as_ref().filter(|_| dialect.engine.is_mysql()) else {
+            return Ok(());
+        };
+        for place in identity {
+            let column = &self.table.columns[*place];
+            if column.kind != Kind::Timestamp {
+                continue;
+            }
+            for change in changes {
+                let (Change::Update { row, .. } | Change::Delete { row }) = change else {
+                    continue;
+                };
+                let Some((tag, Some(cell))) = self.cell(*row, *place) else {
+                    continue;
+                };
+                let moment = dialect.cell(column.kind, column.width(), tag, Some(cell))?;
+                let count = session
+                    .texts(&format!(
+                        "SELECT COUNT(*) FROM (SELECT -7200 AS d UNION ALL SELECT -3600 UNION ALL SELECT -1800 UNION ALL SELECT 1800 UNION ALL SELECT 3600 UNION ALL SELECT 7200) AS x WHERE FROM_UNIXTIME(UNIX_TIMESTAMP({moment}) + x.d) = CAST({moment} AS DATETIME(6))"
+                    ))
+                    .await?;
+                let count = count
+                    .first()
+                    .and_then(|row| row.first()?.as_deref()?.parse::<u64>().ok())
+                    .ok_or_else(|| Problem::garbled("no count"))?;
+                if count > 0 {
+                    return Err(Problem::refused(format!(
+                        "{}: the time {moment} comes twice in the time zone of this connection, so it cannot name one row. Choose a time zone with a fixed offset for the connection",
+                        column.name
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What would happen, without doing it.
     pub async fn plan(&self, session: &Session, changes: &[Change]) -> Result<Plan> {
+        self.refuse_twice(session, changes).await?;
         let dialect = session.dialect();
         let steps = self.prepare_all(dialect, changes)?;
         let mut along = Vec::new();
+        let mut unknown = Vec::new();
         for relation in &self.table.incoming {
-            along.extend(self.along(session, relation, changes).await?);
+            let (found, missed) = self.along(session, relation, changes).await?;
+            along.extend(found);
+            unknown.extend(missed);
         }
         let verbs: Vec<&str> = steps
             .iter()
@@ -392,6 +561,7 @@ impl Browser {
             table: format!("{}.{}", self.table.schema, self.table.name),
             steps: steps.into_iter().map(|prepared| prepared.step).collect(),
             along,
+            unknown,
             triggers: self
                 .table
                 .triggers
@@ -520,6 +690,7 @@ impl Browser {
 
     /// Does all changes, or none of them.
     pub async fn apply(&mut self, session: &Session, changes: &[Change]) -> Result<Applied> {
+        self.refuse_twice(session, changes).await?;
         let steps = self.prepare_all(session.dialect(), changes)?;
         let mut applied = Applied::default();
         let begin = if session.dialect().engine == Engine::Sqlite {
@@ -608,12 +779,38 @@ fn to_single(number: f64) -> f32 {
 /// The same number, with zeros that say nothing or without them.
 fn same_decimal(left: &str, right: &str) -> bool {
     fn plain(text: &str) -> Option<(bool, String, String)> {
-        if text.contains(['e', 'E']) {
-            return None;
-        }
         let negative = text.starts_with('-');
         let text = text.trim_start_matches(['-', '+']);
-        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+        let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+            Some((mantissa, exponent)) => (
+                mantissa,
+                exponent
+                    .parse::<i32>()
+                    .ok()
+                    .filter(|power| power.abs() <= 400)?,
+            ),
+            None => (text, 0),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = format!("{whole}{fraction}");
+        let point = i64::try_from(whole.len()).ok()? + i64::from(exponent);
+        let (whole, fraction) = if point <= 0 {
+            (
+                String::new(),
+                format!("{}{digits}", "0".repeat(usize::try_from(-point).ok()?)),
+            )
+        } else if usize::try_from(point).ok()? >= digits.len() {
+            (
+                format!(
+                    "{digits}{}",
+                    "0".repeat(usize::try_from(point).ok()? - digits.len())
+                ),
+                String::new(),
+            )
+        } else {
+            let (whole, fraction) = digits.split_at(usize::try_from(point).ok()?);
+            (whole.to_owned(), fraction.to_owned())
+        };
         let whole = whole.trim_start_matches('0').to_owned();
         let fraction = fraction.trim_end_matches('0').to_owned();
         let is_zero = whole.is_empty() && fraction.is_empty();
@@ -629,6 +826,23 @@ fn same_decimal(left: &str, right: &str) -> bool {
 mod tests {
     use super::*;
     use crate::catalog::tests::column;
+
+    #[test]
+    fn a_number_that_lost_digits_is_not_the_same() {
+        for (typed, stored, same) in [
+            ("12345678901234567891", "1.2345678901234567e+19", false),
+            ("12345678901234567000", "1.2345678901234567e+19", true),
+            ("1000", "1e3", true),
+            ("0.00015", "1.5E-4", true),
+            ("-2.50", "-2.5", true),
+            ("0.1", "0.1000000000000000055", false),
+            ("1", "1e0", true),
+            ("100", "1e2", true),
+            ("100", "1.0000001e2", false),
+        ] {
+            assert_eq!(same_decimal(typed, stored), same, "{typed} {stored}");
+        }
+    }
 
     #[test]
     fn what_is_typed_fits_its_column_or_is_refused() {

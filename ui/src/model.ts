@@ -234,6 +234,7 @@ export const plan = z.object({
   table: z.string(),
   steps: z.array(step),
   along: z.array(z.object({ table: z.string(), rows: z.number(), rule: z.string() })),
+  unknown: z.array(z.string()),
   triggers: z.array(z.string()),
   atomic: z.boolean(),
 });
@@ -261,7 +262,7 @@ export const statements = z.array(
     end: z.number(),
     text: z.string(),
     effect: z.enum(['read', 'write', 'session']),
-    danger: z.enum(['update', 'delete', 'truncate', 'drop']).nullable(),
+    danger: z.enum(['update', 'delete', 'truncate', 'drop', 'unsure']).nullable(),
     target: z.string().nullable(),
   }),
 );
