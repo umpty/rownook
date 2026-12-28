@@ -5,6 +5,7 @@ pub mod browse;
 pub mod catalog;
 pub mod commands;
 pub mod csv;
+pub mod dump;
 pub mod edit;
 pub mod export;
 pub mod import;

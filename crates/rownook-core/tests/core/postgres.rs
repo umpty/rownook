@@ -21,7 +21,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-fn logins() -> Vec<(String, Login)> {
+pub(crate) fn logins() -> Vec<(String, Login)> {
     places("p")
         .into_iter()
         .map(|place| {
@@ -32,7 +32,7 @@ fn logins() -> Vec<(String, Login)> {
         .collect()
 }
 
-async fn enter(login: &Login) -> Session {
+pub(crate) async fn enter(login: &Login) -> Session {
     let session = Postgres::open(login.clone()).await;
     Session::Postgres(Box::new(
         session.unwrap_or_else(|problem| panic!("{problem}")),

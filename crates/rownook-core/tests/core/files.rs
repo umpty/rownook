@@ -265,17 +265,21 @@ async fn stops_a_statement() {
     let session = Arc::new(session(directory.path(), &[]).await);
     for _ in 0..20 {
         let running = Arc::clone(&session);
-        let endless = tokio::spawn(async move { running.texts(ENDLESS).await });
+        let mut endless = tokio::spawn(async move { running.texts(ENDLESS).await });
         tokio::time::sleep(Duration::from_millis(5)).await;
         let next = tokio::spawn({
             let session = Arc::clone(&session);
             async move { session.texts("SELECT 1").await }
         });
-        while !endless.is_finished() {
+        let ended = loop {
             session.stop().await;
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(endless.await.unwrap(), Err(Problem::Stopped));
+            // On a busy machine the first order can come before the statement.
+            let ended = tokio::time::timeout(Duration::from_secs(2), &mut endless).await;
+            if let Ok(ended) = ended {
+                break ended;
+            }
+        };
+        assert_eq!(ended.unwrap(), Err(Problem::Stopped));
         assert_eq!(next.await.unwrap().unwrap()[0][0].as_deref(), Some("1"));
     }
 }

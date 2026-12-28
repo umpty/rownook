@@ -1,13 +1,26 @@
 //! What a database holds: schemas, tables, and what they are made of.
 
-mod mysql;
+pub(crate) mod mysql;
 pub(crate) mod postgres;
-mod sqlite;
+pub(crate) mod sqlite;
 
+use crate::dump::Dump;
 use crate::session::{Problem, Result, Session};
 use crate::sql::quote::Dialect;
 use crate::value::Kind;
 use serde::Serialize;
+use std::sync::Arc;
+
+/// One row of an answer to a question about the catalogue.
+type Row = Vec<Option<String>>;
+
+fn text(row: &mut Row, at: usize) -> String {
+    row.get_mut(at).and_then(Option::take).unwrap_or_default()
+}
+
+fn number(row: &Row, at: usize) -> Option<u64> {
+    row.get(at)?.as_deref()?.parse().ok()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -46,6 +59,15 @@ pub struct TableColumn {
     pub choices: Vec<String>,
     pub collation: Option<String>,
     pub comment: String,
+}
+
+impl TableColumn {
+    /// How many digits a `BIT` has, or how many characters fit elsewhere. Zero when nobody knows.
+    pub fn width(&self) -> usize {
+        self.length
+            .and_then(|length| usize::try_from(length).ok())
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -139,15 +161,35 @@ impl Table {
     }
 }
 
+/// A name for the number of a row that no column has.
+pub(crate) fn row_number<'a>(columns: &[TableColumn]) -> Option<&'a str> {
+    ["rowid", "_rowid_", "oid"].into_iter().find(|name| {
+        !columns
+            .iter()
+            .any(|column| column.name.eq_ignore_ascii_case(name))
+    })
+}
+
 impl Session {
+    fn copy(&self) -> Option<&Arc<Dump>> {
+        match self {
+            Self::Sqlite(session) => session.copy(),
+            _ => None,
+        }
+    }
+
     pub fn dialect(&self) -> Dialect {
         Dialect {
             engine: self.server().engine,
             plain_backslash: self.has_plain_backslash(),
+            copy_of: self.copy().map(|copy| copy.engine),
         }
     }
 
     pub async fn schemas(&self) -> Result<Vec<String>> {
+        if let Some(copy) = self.copy() {
+            return Ok(copy.schemas());
+        }
         match self {
             Self::MySql(_) => mysql::schemas(self).await,
             Self::Postgres(_) => postgres::schemas(self).await,
@@ -160,7 +202,11 @@ impl Session {
         let answer = match self {
             Self::MySql(_) => self.texts("SELECT DATABASE()").await?,
             Self::Postgres(_) => self.texts("SELECT pg_catalog.current_schema()").await?,
-            Self::Sqlite(_) => return Ok(Some("main".to_owned())),
+            Self::Sqlite(session) => {
+                let copy = session.copy().map(|copy| copy.schemas());
+                let first = copy.and_then(|schemas| schemas.into_iter().next());
+                return Ok(Some(first.unwrap_or_else(|| "main".to_owned())));
+            }
         };
         Ok(answer
             .into_iter()
@@ -187,6 +233,9 @@ impl Session {
     }
 
     pub async fn tables(&self, schema: &str) -> Result<Vec<Entry>> {
+        if let Some(copy) = self.copy() {
+            return Ok(copy.entries(schema));
+        }
         match self {
             Self::MySql(_) => mysql::tables(self, schema).await,
             Self::Postgres(_) => postgres::tables(self, schema).await,
@@ -195,6 +244,9 @@ impl Session {
     }
 
     pub async fn table(&self, schema: &str, name: &str) -> Result<Table> {
+        if let Some(copy) = self.copy() {
+            return copy.table(schema, name);
+        }
         match self {
             Self::MySql(_) => mysql::table(self, schema, name).await,
             Self::Postgres(_) => postgres::table(self, schema, name).await,
@@ -204,6 +256,9 @@ impl Session {
 
     /// The names of all columns of a schema, by table.
     pub async fn names(&self, schema: &str) -> Result<Vec<(String, Vec<String>)>> {
+        if let Some(copy) = self.copy() {
+            return Ok(copy.names(schema));
+        }
         match self {
             Self::MySql(_) => mysql::names(self, schema).await,
             Self::Postgres(_) => postgres::names(self, schema).await,

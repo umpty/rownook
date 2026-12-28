@@ -1,13 +1,7 @@
-use super::{Entry, Key, Relation, Table, TableColumn, TableKind, Trigger, missing};
+use super::{Entry, Key, Relation, Table, TableColumn, TableKind, Trigger, missing, text};
 use crate::session::{Result, Session};
 use crate::sqlite;
 use crate::value::Kind;
-
-type Row = Vec<Option<String>>;
-
-fn text(row: &mut Row, at: usize) -> String {
-    row.get_mut(at).and_then(Option::take).unwrap_or_default()
-}
 
 pub(super) async fn schemas(session: &Session) -> Result<Vec<String>> {
     let rows = session
@@ -283,31 +277,7 @@ pub(super) async fn table(session: &Session, schema: &str, name: &str) -> Result
             })
     });
     if has_row_number && !names_a_row {
-        let hidden = ["rowid", "_rowid_", "oid"].into_iter().find(|name| {
-            !columns
-                .iter()
-                .any(|column| column.name.eq_ignore_ascii_case(name))
-        });
-        if let Some(hidden) = hidden {
-            columns.insert(
-                0,
-                TableColumn {
-                    name: hidden.to_owned(),
-                    kind: Kind::Integer,
-                    type_name: "INTEGER".to_owned(),
-                    length: None,
-                    nullable: false,
-                    default: None,
-                    extra: "number of the row".to_owned(),
-                    generated: true,
-                    counts: true,
-                    choices: Vec::new(),
-                    collation: None,
-                    comment: String::new(),
-                },
-            );
-            keys.insert(0, row_number(hidden));
-        }
+        number_rows(&mut columns, &mut keys);
     }
     let (outgoing, incoming) = all_relations(session, schema, name).await?;
     let triggers = triggers(session, schema, name).await?;
@@ -330,6 +300,29 @@ pub(super) async fn table(session: &Session, schema: &str, name: &str) -> Result
         create: text(&mut about, 1),
         comment: String::new(),
     })
+}
+
+/// Shows the number that every row has, for a table where nothing else names one.
+pub(crate) fn number_rows(columns: &mut Vec<TableColumn>, keys: &mut Vec<Key>) {
+    let Some(name) = super::row_number(columns) else {
+        return;
+    };
+    let column = TableColumn {
+        name: name.to_owned(),
+        kind: Kind::Integer,
+        type_name: "INTEGER".to_owned(),
+        length: None,
+        nullable: false,
+        default: None,
+        extra: "number of the row".to_owned(),
+        generated: true,
+        counts: true,
+        choices: Vec::new(),
+        collation: None,
+        comment: String::new(),
+    };
+    columns.insert(0, column);
+    keys.insert(0, row_number(name));
 }
 
 fn row_number(name: &str) -> Key {

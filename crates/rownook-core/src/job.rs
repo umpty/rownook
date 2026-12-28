@@ -42,6 +42,12 @@ impl Job {
         self.total.store(total, Ordering::Relaxed);
     }
 
+    /// Counts the bytes from the start again, for the next part of the work.
+    pub fn restart(&self, total: u64) {
+        self.bytes.store(0, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+    }
+
     /// Fails once somebody wants it to end.
     pub fn check(&self) -> Result<()> {
         if self.is_stopped.load(Ordering::SeqCst) {

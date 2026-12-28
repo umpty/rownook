@@ -253,14 +253,12 @@ async fn rows(session: &Session, table: &Table, out: &mut Output, job: &Job) -> 
                 text.push('(');
                 for (at, place) in places.iter().enumerate() {
                     let column = &table.columns[*place];
-                    let width = column
-                        .length
-                        .and_then(|length| usize::try_from(length).ok());
+                    let width = column.width();
                     let (tag, cell) = (rows.tag(row, at), rows.cell(row, at));
                     if at > 0 {
                         text.push_str(", ");
                     }
-                    text.push_str(&dialect.cell(column.kind, width.unwrap_or(0), tag, cell)?);
+                    text.push_str(&dialect.cell(column.kind, width, tag, cell)?);
                 }
                 text.push(')');
                 if text.len() > LARGEST_INSERT {
@@ -588,10 +586,8 @@ pub async fn result(
                             .columns
                             .iter()
                             .map(|column| {
-                                let width = column
-                                    .length
-                                    .and_then(|length| usize::try_from(length).ok());
-                                (column.kind, width.unwrap_or(0))
+                                let width = column.width();
+                                (column.kind, width)
                             })
                             .collect();
                     }

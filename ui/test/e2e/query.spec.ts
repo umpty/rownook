@@ -85,7 +85,7 @@ test('an open transaction is seen and asked about', async ({ page, app }) => {
 test('texts, favourites and history are there again', async ({ page, app }) => {
   const file = app.database(shop);
   await page.getByText('SQLite', { exact: true }).click();
-  await page.getByLabel('File').fill(file);
+  await page.getByRole('textbox', { name: 'File', exact: true }).fill(file);
   await page.getByLabel('Name').fill('shop');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('button', { name: 'shop' })).toBeVisible();
@@ -125,7 +125,7 @@ test('names of tables and columns are completed', async ({ page, app }) => {
 test('texts that come back late cover nothing', async ({ page, app }) => {
   const file = app.database(shop);
   await page.getByText('SQLite', { exact: true }).click();
-  await page.getByLabel('File').fill(file);
+  await page.getByRole('textbox', { name: 'File', exact: true }).fill(file);
   await page.getByLabel('Name').fill('shop');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('button', { name: 'shop' })).toBeVisible();

@@ -18,7 +18,8 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use tauri::{
-    AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, DragDropEvent, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tokio::sync::Mutex as Lock;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -89,12 +90,12 @@ async fn call(
             Ok(file) => Ok(json!(file.map(|file| file.display().to_string()))),
             Err(problem) => Err(failure(&problem)),
         },
-        "choose-import" | "choose-export" => {
+        "choose-import" | "choose-export" | "choose-dump" => {
             let suggested = input["name"].as_str().unwrap_or_default();
-            let ask = if name == "choose-export" {
-                Ask::Save(suggested.to_owned())
-            } else {
-                Ask::Open(&["sql", "gz", "csv", "tsv", "txt"])
+            let ask = match name.as_str() {
+                "choose-export" => Ask::Save(suggested.to_owned()),
+                "choose-dump" => Ask::Open(&["sql", "gz", "zip"]),
+                _ => Ask::Open(&["sql", "gz", "csv", "tsv", "txt"]),
             };
             let chosen = match ask_file(&window, ask).await {
                 Ok(Some(path)) => core.grant(path),
@@ -123,7 +124,16 @@ async fn call(
             }
         }
         "new-window" => match open_window(window.app_handle()) {
-            Ok(()) => Ok(Value::Null),
+            Ok(_) => Ok(Value::Null),
+            Err(error) => refuse(&error),
+        },
+        "open-window" => match open_window(window.app_handle()) {
+            Ok(label) => {
+                let notice =
+                    json!({ "event": "file", "file": input["file"], "name": input["name"] });
+                let _ = windows.mail(&label).0.send(notice);
+                Ok(Value::Null)
+            }
             Err(error) => refuse(&error),
         },
         _ => core
@@ -187,15 +197,49 @@ fn is_own(url: &Url) -> bool {
     )
 }
 
-fn open_window(app: &AppHandle) -> tauri::Result<()> {
+/// Opens a window and returns its label.
+fn open_window(app: &AppHandle) -> tauri::Result<String> {
     let number = app.state::<Windows>().next.fetch_add(1, Ordering::Relaxed);
-    WebviewWindowBuilder::new(app, format!("window-{number}"), WebviewUrl::default())
+    let label = format!("window-{number}");
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
         .title("rownook")
         .inner_size(1280.0, 800.0)
         .min_inner_size(720.0, 480.0)
         .on_navigation(is_own)
         .build()?;
-    Ok(())
+    Ok(label)
+}
+
+/// Files that somebody drags over a window and lets go there.
+fn drop_files(window: &tauri::Window, event: &DragDropEvent) {
+    let core = window.state::<Arc<Core>>();
+    let (sender, _) = window.state::<Windows>().mail(window.label());
+    let is_dump = |path: &PathBuf| {
+        let name = path.to_string_lossy().to_lowercase();
+        [".sql", ".sql.gz", ".zip"]
+            .iter()
+            .any(|end| name.ends_with(end))
+    };
+    let notice = match event {
+        DragDropEvent::Enter { paths, .. } => {
+            json!({ "event": "drag", "over": paths.iter().any(is_dump) })
+        }
+        DragDropEvent::Leave => json!({ "event": "drag", "over": false }),
+        DragDropEvent::Drop { paths, .. } => {
+            let granted = paths
+                .iter()
+                .find(|path| is_dump(path))
+                .and_then(|path| core.grant(path.clone()).ok());
+            match granted {
+                Some(file) => {
+                    json!({ "event": "file", "file": file["file"], "name": file["name"] })
+                }
+                None => json!({ "event": "drag", "over": false }),
+            }
+        }
+        _ => return,
+    };
+    let _ = sender.send(notice);
 }
 
 /// Tells the window that is used now, or any other when there is none.
@@ -233,6 +277,8 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new-window", "New Window", "Cmd+N")?)
         .item(&item("new-query", "New Query", "Cmd+T")?)
+        .separator()
+        .item(&item("open-file", "Open .sql File\u{2026}", "Cmd+O")?)
         .separator()
         .item(&item("close-tab", "Close Tab", "Cmd+W")?)
         .item(&item("close-window", "Close Window", "Cmd+Shift+W")?)
@@ -291,6 +337,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         .invoke_handler(tauri::generate_handler![call])
         .on_window_event(|window, event| {
             let windows = window.state::<Windows>();
+            if let WindowEvent::DragDrop(event) = event {
+                drop_files(window, event);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event
                 && windows.has_to_ask(window.label())
             {
@@ -317,7 +366,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         });
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu);
-    builder.run(tauri::generate_context!())?;
+    builder
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                app.state::<Arc<Core>>().close();
+            }
+        });
     Ok(())
 }
 
