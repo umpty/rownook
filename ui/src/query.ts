@@ -135,7 +135,6 @@ export class QueryView {
       button('Keep', () => void this.#keep(), { kind: 'plain' }),
       button('Library', () => void openLibrary((statement) => this.editor.append(statement)), {
         kind: 'plain',
-        keys: keys('Y'),
       }),
     );
   }
