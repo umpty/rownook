@@ -80,6 +80,7 @@ export class Workspace {
   #next = 1;
   #saving = 0;
   #isUnsaved = false;
+  #isClosing = false;
   /** Changes of a file that are not in any file yet. */
   #isAhead = false;
   readonly #ahead = el('span', { with: { role: 'status' } });
@@ -619,9 +620,16 @@ export class Workspace {
       this.openQuery();
     } else if (item === 'close-tab' && this.#now) {
       await this.#close(this.#now);
-    } else if (item === 'close' && (await this.#mayClose(this.#open, this.#isAhead))) {
-      await this.#writeDrafts();
-      await call('close-window', {}, nothing);
+    } else if (item === 'close' && !this.#isClosing) {
+      this.#isClosing = true;
+      try {
+        if (await this.#mayClose(this.#open, this.#isAhead)) {
+          await this.#writeDrafts();
+          await call('close-window', {}, nothing);
+        }
+      } finally {
+        this.#isClosing = false;
+      }
     }
   }
 

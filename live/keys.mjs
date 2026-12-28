@@ -38,7 +38,7 @@ func press(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     usleep(15_000)
   }
 }
-let named: [String: CGKeyCode] = ["return": 36, "tab": 48, "escape": 53, "down": 125, "pagedown": 121, "end": 119, "home": 115, "t": 17, "w": 13, "p": 35, "q": 12]
+let named: [String: CGKeyCode] = ["return": 36, "tab": 48, "escape": 53, "down": 125, "right": 124, "pagedown": 121, "end": 119, "home": 115, "t": 17, "w": 13, "p": 35, "q": 12]
 if !CGPreflightPostEventAccess() {
   print("nobody may press keys here")
   exit(3)
@@ -176,9 +176,32 @@ const before = time();
 await sleep(20000);
 results.idle = `${before} to ${time()} in 20 s`;
 check('opens no connection', !run('bash', '-c', `lsof -nP -a -i -p ${pid} || true`));
-run(keys, 'cmd+q');
 const isGone = () => run('bash', '-c', 'pgrep -x rownook || true') === '';
-await until('quits', isGone);
+// What is not saved is never lost by quitting, however often or in whatever way it is asked.
+run(keys, 'cmd+p', 'many', 'return');
+await sleep(1500);
+run(keys, 'right', 'z', 'return');
+await sleep(800);
+for (const [how, quit] of [
+  ['first cmd+q', () => run(keys, 'cmd+q')],
+  ['second cmd+q', () => run(keys, 'cmd+q')],
+  ['quit event', () => run('osascript', '-e', 'tell application "rownook" to quit')],
+  ['third cmd+q', () => run(keys, 'cmd+q')],
+]) {
+  quit();
+  await sleep(2000);
+  check(`${how} asks and does not quit`, !isGone());
+  run(keys, 'escape');
+  await sleep(800);
+  check(`${how} cancelled keeps the program`, !isGone());
+}
+run(keys, 'cmd+q');
+await sleep(1500);
+run(keys, 'tab', 'return');
+await until('quits after discarding', isGone);
+const kept = new DatabaseSync(file, { readOnly: true });
+check('discarding saved nothing', kept.prepare("SELECT count(*) AS n FROM many WHERE name = 'z' OR id = 'z'").get().n === 0);
+kept.close();
 
 // A password is typed and saved. The next start has to find it by itself.
 const secret = 'marker-password';

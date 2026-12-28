@@ -49,13 +49,17 @@ impl Windows {
         }
     }
 
-    /// Whether the window has to be asked before it closes. The second time it closes in any case, because a window
-    /// that no longer answers has to go as well.
+    /// Whether the window has to be asked before it closes. It stays so until the window says that it may go.
     fn has_to_ask(&self, label: &str) -> bool {
         self.unsaved
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(label)
+            .contains(label)
+    }
+
+    fn with_unsaved(&self) -> Vec<String> {
+        let all = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().cloned().collect()
     }
 
     fn uses(&self, label: &str, workspace: u64) {
@@ -363,6 +367,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 drop_files(window, event);
             }
             if matches!(event, WindowEvent::Destroyed) {
+                windows.set_unsaved(window.label(), false);
                 let core = Arc::clone(&window.state::<Arc<Core>>());
                 for workspace in windows.forget(window.label()) {
                     let core = Arc::clone(&core);
@@ -402,10 +407,22 @@ fn run() -> Result<(), Box<dyn Error>> {
     let builder = builder.menu(menu);
     builder
         .build(tauri::generate_context!())?
-        .run(|app, event| {
-            if matches!(event, RunEvent::Exit) {
-                app.state::<Arc<Core>>().close();
+        .run(|app, event| match event {
+            RunEvent::ExitRequested {
+                api, code: None, ..
+            } => {
+                let windows = app.state::<Windows>();
+                let asking = windows.with_unsaved();
+                if !asking.is_empty() {
+                    api.prevent_exit();
+                    for label in asking {
+                        let (sender, _) = windows.mail(&label);
+                        let _ = sender.send(json!({ "event": "menu", "item": "close" }));
+                    }
+                }
             }
+            RunEvent::Exit => app.state::<Arc<Core>>().close(),
+            _ => {}
         });
     Ok(())
 }
@@ -429,5 +446,22 @@ fn main() -> ExitCode {
             let _ = writeln!(std::io::stderr(), "rownook: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_with_changes_is_asked_every_time() {
+        let windows = Windows::default();
+        windows.set_unsaved("main", true);
+        assert!(windows.has_to_ask("main"));
+        assert!(windows.has_to_ask("main"), "Cancel keeps the question");
+        assert_eq!(windows.with_unsaved(), ["main"]);
+        windows.set_unsaved("main", false);
+        assert!(!windows.has_to_ask("main"));
+        assert_eq!(windows.with_unsaved(), Vec::<String>::new());
     }
 }
