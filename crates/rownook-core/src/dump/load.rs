@@ -625,6 +625,8 @@ impl<'a> Loader<'a> {
             self.run(&format!("PRAGMA {name}.journal_mode = MEMORY"))?;
         }
         complete(&mut self.content.tables);
+        // Each statement on its own would be written to the disk.
+        self.run("BEGIN")?;
         for held in self
             .content
             .tables
@@ -651,6 +653,7 @@ impl<'a> Loader<'a> {
                 self.remarks.insert(remark, 1);
             }
         }
+        self.run("COMMIT")?;
         for schema in &self.content.schemas {
             let name = dialect().name(&schema.name);
             self.run(&format!("PRAGMA {name}.journal_mode = WAL"))?;
@@ -721,7 +724,11 @@ impl Visitor for Loader<'_> {
             end,
             statements,
         };
-        create(&self.connection, self.engine, &held)?;
+        if let Err(problem) = create(&self.connection, self.engine, &held) {
+            // One table that a copy cannot hold does not take the others along. It stays in the file.
+            let name = &held.table().name;
+            return self.remark(format!("{name} cannot be shown here: {problem}"));
+        }
         self.content.tables.push(held);
         Ok(())
     }

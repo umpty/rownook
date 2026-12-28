@@ -1275,3 +1275,41 @@ fn knows_which_server_a_file_is_for() {
         assert_eq!(dump.engine, wanted, "{text}");
     }
 }
+
+#[tokio::test]
+async fn a_dump_of_a_whole_server_opens() {
+    let one = |number: usize| {
+        format!(
+            "CREATE DATABASE `d{number}`;\nUSE `d{number}`;\nCREATE TABLE a (id int PRIMARY KEY);\nINSERT INTO a VALUES ({number});\n"
+        )
+    };
+    let text: String = (0..40).map(one).collect();
+    let shop = Opened::text(&text).await;
+    assert_eq!(shop.session.schemas().await.unwrap().len(), 40);
+    assert_eq!(shop.rows("SELECT id FROM d39.a").await, ["39"]);
+    shop.run("UPDATE d7.a SET id = 100").await;
+    assert_eq!(shop.saved(), text.replace("VALUES (7)", "VALUES (100)"));
+}
+
+#[tokio::test]
+async fn one_table_that_cannot_be_shown_does_not_hide_the_others() {
+    let columns: Vec<String> = (0..3000).map(|number| format!("c{number} int")).collect();
+    let text = format!(
+        "CREATE TABLE A (id int PRIMARY KEY);\nCREATE TABLE a (id int PRIMARY KEY);\nCREATE TABLE wide ({});\nCREATE TABLE `rownook changed` (id int);\nINSERT INTO A VALUES (1);\nINSERT INTO a VALUES (2);\nINSERT INTO wide (c1) VALUES (3);\n",
+        columns.join(", ")
+    );
+    let shop = Opened::text(&text).await;
+    assert_eq!(shop.rows("SELECT id FROM A").await, ["1"]);
+    let remarks = shop.dump.remarks().join("\n");
+    for name in ["a", "wide", "rownook changed"] {
+        assert!(
+            remarks.contains(&format!("{name} cannot be shown here")),
+            "{remarks}"
+        );
+    }
+    shop.run("UPDATE A SET id = 9").await;
+    assert_eq!(
+        shop.saved(),
+        text.replace("INTO A VALUES (1)", "INTO A VALUES (9)")
+    );
+}
