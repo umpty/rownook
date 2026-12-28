@@ -35,6 +35,10 @@ impl Peek {
     }
 
     async fn new(engine: &str, place: &Place, read_only: bool) -> Self {
+        Self::in_zone(engine, place, read_only, "").await
+    }
+
+    async fn in_zone(engine: &str, place: &Place, read_only: bool, zone: &str) -> Self {
         let database = if engine == "postgres" { "postgres" } else { "" };
         let user = if engine == "postgres" {
             "postgres"
@@ -43,7 +47,7 @@ impl Peek {
         };
         let connection = json!({
             "id": "a1", "name": place.name, "engine": engine, "port": place.port, "user": user,
-            "read_only": read_only, "database": database,
+            "read_only": read_only, "database": database, "time_zone": zone,
         });
         let input = json!({ "connection": connection, "password": place.password });
         Self::start(input, None).await
@@ -83,6 +87,7 @@ impl Peek {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs servers"]
+#[expect(clippy::too_many_lines, reason = "each way round is listed")]
 async fn read_only_stays_read_only() {
     for (engine, start, schema_use) in [
         ("mysql", "m", "USE rn_ro"),
@@ -152,6 +157,37 @@ async fn read_only_stays_read_only() {
                 );
             }
             assert_eq!(mine.rows("SELECT n FROM rn_ro.a").await, ["1"]);
+            let settings: &[&str] = if engine == "mysql" {
+                &[
+                    "SELECT VARIABLE_VALUE FROM performance_schema.session_variables WHERE VARIABLE_NAME LIKE '%n\\_read\\_only'",
+                    "SELECT VARIABLE_VALUE FROM information_schema.SESSION_VARIABLES WHERE VARIABLE_NAME LIKE '%x\\_read\\_only'",
+                ]
+            } else {
+                &[
+                    "SELECT setting FROM pg_settings WHERE name LIKE 'default\\_transaction%' AND name LIKE '%only'",
+                ]
+            };
+            let wanted = |value: &str| matches!(value.to_ascii_lowercase().as_str(), "on" | "1");
+            let (mut asked, mut other) = (Vec::new(), Vec::new());
+            for setting in settings {
+                let ran = mine.run(setting).await;
+                if ran["error"].is_null()
+                    && ran["problem"].is_null()
+                    && ran["parts"][0]["sheet"].is_number()
+                {
+                    asked = mine.rows(setting).await;
+                    other = root.rows(setting).await;
+                    break;
+                }
+            }
+            assert!(
+                asked.iter().any(|value| wanted(value)),
+                "the server holds a read only setting: {asked:?}"
+            );
+            assert!(
+                !other.iter().any(|value| wanted(value)),
+                "and only for this connection: {other:?}"
+            );
             mine.ok(begin).await;
             mine.ok("COMMIT").await;
             root.ok(drop).await;
@@ -160,6 +196,46 @@ async fn read_only_stays_read_only() {
 }
 
 impl Peek {
+    async fn plan_delete(&self, schema: &str, table: &str, row: u64) -> Value {
+        let at = json!({ "workspace": self.workspace, "schema": schema, "table": table });
+        let sheet = self.core.call("browse", at).await.expect("a table")["sheet"].clone();
+        self.core
+            .call("turn", json!({ "sheet": sheet, "to": "start" }))
+            .await
+            .expect("a page");
+        let input = json!({ "sheet": sheet, "changes": [{ "action": "delete", "row": row }] });
+        let plan = self.core.call("plan", input).await.expect("a plan");
+        let _ = self
+            .core
+            .call("close-sheet", json!({ "sheet": sheet }))
+            .await;
+        plan
+    }
+
+    async fn apply(&self, schema: &str, table: &str, changes: Vec<Value>) -> Result<Value, String> {
+        let at = json!({ "workspace": self.workspace, "schema": schema, "table": table });
+        let browsed = self
+            .core
+            .call("browse", at)
+            .await
+            .map_err(|p| p.to_string())?;
+        let sheet = browsed["sheet"].clone();
+        self.core
+            .call("turn", json!({ "sheet": sheet, "to": "start" }))
+            .await
+            .map_err(|p| p.to_string())?;
+        let result = self
+            .core
+            .call("apply", json!({ "sheet": sheet, "changes": changes }))
+            .await
+            .map_err(|p| p.to_string());
+        let _ = self
+            .core
+            .call("close-sheet", json!({ "sheet": sheet }))
+            .await;
+        result
+    }
+
     async fn change(
         &self,
         schema: &str,
@@ -345,4 +421,141 @@ async fn a_lost_transaction_is_never_quietly_replaced() {
         );
         root.ok("DROP SCHEMA rn_lost CASCADE").await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_names_what_cascades_to_the_end() {
+    let directory = tempfile::tempdir().unwrap();
+    let peek = Peek::file(&crate::files::create(directory.path())).await;
+    for statement in [
+        "CREATE TABLE g1 (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE g2 (id INTEGER PRIMARY KEY, p INT REFERENCES g1(id) ON DELETE CASCADE)",
+        "CREATE TABLE g3 (id INTEGER PRIMARY KEY, p INT REFERENCES g2(id) ON DELETE CASCADE)",
+        "CREATE TABLE g4 (id INTEGER PRIMARY KEY, p INT REFERENCES g3(id) ON DELETE SET NULL)",
+        "CREATE TABLE g5 (id INTEGER PRIMARY KEY, p INT REFERENCES g4(id) ON DELETE CASCADE)",
+        "INSERT INTO g1 VALUES (1), (2)",
+        "INSERT INTO g2 VALUES (1, 1), (2, 1), (3, 2)",
+        "INSERT INTO g3 VALUES (1, 1), (2, 1), (3, 2), (4, 3)",
+        "INSERT INTO g4 VALUES (1, 1), (2, 4)",
+        "INSERT INTO g5 VALUES (1, 1)",
+        "CREATE TABLE tree (id INTEGER PRIMARY KEY, up INT REFERENCES tree(id) ON DELETE CASCADE)",
+        "INSERT INTO tree VALUES (1, NULL), (2, 1), (3, 2)",
+    ] {
+        peek.ok(statement).await;
+    }
+    let plan = peek.plan_delete("main", "g1", 0).await;
+    let along: Vec<(String, u64)> = plan["along"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            (
+                one["table"].as_str().unwrap().to_owned(),
+                one["rows"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        along,
+        [
+            ("main.g2".to_owned(), 2),
+            ("main.g3".to_owned(), 3),
+            ("main.g4".to_owned(), 1)
+        ]
+    );
+    assert_eq!(plan["unknown"], json!([]));
+    let plan = peek.plan_delete("main", "tree", 0).await;
+    assert_eq!(plan["along"][0]["rows"], 1);
+    assert!(
+        plan["unknown"][0].as_str().unwrap().contains("tree"),
+        "a circle is named: {plan}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs servers"]
+async fn an_hour_that_comes_twice_does_not_name_two_rows() {
+    for (engine, start, make, drop) in [
+        (
+            "mysql",
+            "m",
+            "CREATE DATABASE rn_twice",
+            "DROP DATABASE IF EXISTS rn_twice",
+        ),
+        (
+            "postgres",
+            "p",
+            "CREATE SCHEMA rn_twice",
+            "DROP SCHEMA IF EXISTS rn_twice CASCADE",
+        ),
+    ] {
+        for place in places(start) {
+            let root = Peek::new(engine, &place, false).await;
+            let amsterdam = Peek::in_zone(engine, &place, false, "Europe/Amsterdam").await;
+            root.ok(drop).await;
+            root.ok(make).await;
+            let (kind, utc) = if engine == "mysql" {
+                ("TIMESTAMP", "SET time_zone = '+00:00'")
+            } else {
+                ("TIMESTAMPTZ", "SET TimeZone = 'UTC'")
+            };
+            root.ok(utc).await;
+            for statement in [
+                format!("CREATE TABLE rn_twice.t (sensor INT, ts {kind} NOT NULL, v INT, PRIMARY KEY (sensor, ts))"),
+                "INSERT INTO rn_twice.t VALUES (1, '2024-10-27 00:30:00', 7), (1, '2024-10-27 01:30:00', 7), (1, '2024-10-27 03:30:00', 7)".to_owned(),
+                "CREATE TABLE rn_twice.d (sensor INT, ts DATETIME NOT NULL, v INT, PRIMARY KEY (sensor, ts))".replace("DATETIME", if engine == "mysql" { "DATETIME" } else { "TIMESTAMP" }),
+                "INSERT INTO rn_twice.d VALUES (1, '2024-10-27 02:30:00', 1), (1, '2024-10-27 03:30:00', 2)".to_owned(),
+            ] {
+                root.ok(&statement).await;
+            }
+            let delete = |row| json!({ "action": "delete", "row": row });
+            let outcome = amsterdam.apply("rn_twice", "t", vec![delete(1)]).await;
+            let left = root.rows("SELECT ts FROM rn_twice.t ORDER BY ts").await;
+            if engine == "mysql" {
+                let refused = outcome.unwrap_err();
+                assert!(refused.contains("twice"), "{refused}");
+                assert_eq!(left.len(), 3);
+            } else {
+                outcome.unwrap();
+                assert_eq!(left.len(), 2);
+                assert!(
+                    left[0].contains("00:30:00") && left[1].contains("03:30:00"),
+                    "{left:?}"
+                );
+            }
+            amsterdam
+                .apply("rn_twice", "d", vec![delete(0)])
+                .await
+                .unwrap();
+            assert_eq!(root.rows("SELECT v FROM rn_twice.d").await, ["2"]);
+            let three = amsterdam
+                .apply(
+                    "rn_twice",
+                    "t",
+                    vec![delete(if engine == "mysql" { 2 } else { 1 })],
+                )
+                .await;
+            three.unwrap();
+            root.ok(drop).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_that_loses_digits_in_sqlite_is_reported() {
+    let directory = tempfile::tempdir().unwrap();
+    let peek = Peek::file(&crate::files::create(directory.path())).await;
+    peek.ok("CREATE TABLE big (id INTEGER PRIMARY KEY, n INTEGER)")
+        .await;
+    peek.ok("INSERT INTO big VALUES (1, 1)").await;
+    let applied = peek
+        .change("main", "big", 0, "n", Some("12345678901234567891"))
+        .await
+        .unwrap();
+    assert_eq!(applied["applied"]["altered"][0]["column"], "n", "{applied}");
+    let applied = peek
+        .change("main", "big", 0, "n", Some("42"))
+        .await
+        .unwrap();
+    assert_eq!(applied["applied"]["altered"], json!([]));
 }
