@@ -213,7 +213,7 @@ async fn what_is_not_certain_is_refused() {
             "INSERT INTO rn_harm.pre VALUES ('abcdef', 1)",
             "CREATE TABLE rn_harm.lat (id INT PRIMARY KEY, s VARCHAR(10) CHARACTER SET latin1)",
             "INSERT INTO rn_harm.lat VALUES (1, 'x')",
-            "CREATE TABLE rn_harm.ci (k VARCHAR(10) PRIMARY KEY, v INT) COLLATE utf8mb4_0900_ai_ci",
+            "CREATE TABLE rn_harm.ci (k VARCHAR(10) PRIMARY KEY, v INT) COLLATE utf8mb4_general_ci",
             "INSERT INTO rn_harm.ci VALUES ('a', 1), ('b', 2)",
         ] {
             root.ok(statement).await;
