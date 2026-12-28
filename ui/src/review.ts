@@ -38,6 +38,7 @@ export async function review(plan: Plan, isProduction: boolean, isCopy: boolean)
       ...plan.along.map((along) =>
         el('p', { class: 'warning' }, `${along.rule}: ${rows(along.rows)} in ${along.table}`),
       ),
+      ...plan.unknown.map((note) => el('p', { class: 'warning' }, `Not counted: ${note}`)),
       ...plan.triggers.map((name) => el('p', { class: 'warning' }, `Trigger: ${name}`)),
       plan.atomic
         ? undefined
