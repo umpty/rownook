@@ -53,7 +53,7 @@ pub(super) async fn names(session: &Session, schema: &str) -> Result<Vec<(String
     Ok(tables)
 }
 
-fn column_kind(data_type: &str) -> Kind {
+pub(crate) fn column_kind(data_type: &str) -> Kind {
     match data_type {
         "tinyint" | "smallint" | "mediumint" | "int" | "bigint" => Kind::Integer,
         "decimal" => Kind::Decimal,
@@ -78,7 +78,7 @@ fn column_kind(data_type: &str) -> Kind {
 }
 
 /// The values of `enum('a','it''s')`.
-fn choices(column_type: &str) -> Vec<String> {
+pub(crate) fn choices(column_type: &str) -> Vec<String> {
     let Some(list) = column_type
         .strip_prefix("enum(")
         .or_else(|| column_type.strip_prefix("set("))

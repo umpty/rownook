@@ -44,10 +44,10 @@ async fn answer(core: &Core, notices: &Notices, name: &str, body: &[u8]) -> Resu
     let arguments = serde_json::from_slice(body).unwrap_or(Value::Null);
     match name {
         "notice" => Ok(json!(notices.lock().await.recv().await)),
-        "copy" | "title" | "unsaved" | "close-window" => Ok(Value::Null),
+        "copy" | "title" | "unsaved" | "close-window" | "open-window" => Ok(Value::Null),
         // The test says what a person would choose in the dialog.
         "choose-file" => Ok(arguments["path"].clone()),
-        "choose-import" | "choose-export" => match arguments["path"].as_str() {
+        "choose-import" | "choose-export" | "choose-dump" => match arguments["path"].as_str() {
             Some(path) => core.grant(PathBuf::from(path)),
             None => Ok(Value::Null),
         },

@@ -1,7 +1,7 @@
 import { call, nothing, words } from './core.ts';
 import { tell } from './dialog.ts';
 import { button, el, pause } from './dom.ts';
-import { type Connection, type Progress, progress } from './model.ts';
+import { type Connection, type Progress, progress, type Report, report } from './model.ts';
 import { rows } from './review.ts';
 import { z } from './shape.ts';
 
@@ -25,7 +25,7 @@ function many(count: number | undefined, one: string): string | undefined {
   return count ? `${count.toLocaleString('en')} ${one}${count === 1 ? '' : 's'}` : undefined;
 }
 
-function sum(done: NonNullable<Progress['done']>): string {
+function sum(done: Report): string {
   return [
     many(done.tables, 'table'),
     many(done.views, 'view'),
@@ -37,8 +37,8 @@ function sum(done: NonNullable<Progress['done']>): string {
     .join(', ');
 }
 
-/** Shows how far the work is until it ends, and stops it when somebody wants that. Says whether it was finished. */
-async function watch(title: string, job: number, by: 'rows' | 'bytes'): Promise<boolean> {
+/** Shows how far the work is until it ends, and stops it when somebody wants that. `undefined` when it did not finish. */
+export async function follow(title: string, job: number, by: 'rows' | 'bytes'): Promise<unknown> {
   const bar = el('progress', { with: { 'aria-label': title } });
   const line = el('p', { with: { role: 'status' } });
   let isStopped = false;
@@ -100,12 +100,21 @@ async function watch(title: string, job: number, by: 'rows' | 'bytes'): Promise<
   }
   if (state.done === null) {
     await tell(`${title}: not finished`, el('p', { class: 'warning' }, state.problem ?? ''));
+    return undefined;
+  }
+  return state.done;
+}
+
+async function watch(title: string, job: number, by: 'rows' | 'bytes'): Promise<boolean> {
+  const answer = await follow(title, job, by);
+  if (answer === undefined) {
     return false;
   }
-  const { left_out: missing = [] } = state.done;
+  const done = report.parse(answer);
+  const { left_out: missing = [] } = done;
   await tell(
     title,
-    el('p', {}, sum(state.done)),
+    el('p', {}, sum(done)),
     missing.length === 0
       ? undefined
       : el(
@@ -120,12 +129,12 @@ async function watch(title: string, job: number, by: 'rows' | 'bytes'): Promise<
 
 export async function begin(
   title: string,
-  name: 'export' | 'export-result' | 'import',
+  name: 'export' | 'export-result' | 'import' | 'save-dump',
   input: object,
 ): Promise<boolean> {
   try {
     const job = await call(name, input, z.number());
-    return await watch(title, job, name === 'import' ? 'bytes' : 'rows');
+    return await watch(title, job, name === 'import' || name === 'save-dump' ? 'bytes' : 'rows');
   } catch (error) {
     await tell(`${title}: not finished`, el('p', { class: 'warning' }, words(error)));
     return false;

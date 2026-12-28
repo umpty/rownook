@@ -1,5 +1,6 @@
 //! The one door for a window: a name of a command, what it needs, and what it answers. There is nothing else to reach.
 
+mod dumps;
 mod files;
 mod queries;
 mod tables;
@@ -56,6 +57,7 @@ struct Query {
     schema: Mutex<Option<String>>,
 }
 
+type Workspaces = Arc<Mutex<HashMap<u32, Arc<Workspace>>>>;
 type Waiting = HashMap<u32, oneshot::Sender<Option<String>>>;
 
 /// Everything the program holds. One for the whole program.
@@ -65,7 +67,9 @@ pub struct Core {
     /// The environment for `ssh`, so that its questions come here.
     asker: Vec<(String, String)>,
     next: AtomicU32,
-    workspaces: Mutex<HashMap<u32, Arc<Workspace>>>,
+    workspaces: Workspaces,
+    /// Where the copies of files are while they are open.
+    copies: PathBuf,
     sheets: Mutex<HashMap<u32, Arc<Sheet>>>,
     queries: Mutex<HashMap<u32, Arc<Query>>>,
     questions: Mutex<Waiting>,
@@ -163,6 +167,28 @@ pub fn token() -> Result<String> {
     Ok(crate::value::hex(&random).to_lowercase())
 }
 
+/// What a window has to know about a workspace that was opened.
+async fn welcome(workspaces: &Workspaces, id: u32, workspace: Arc<Workspace>) -> Result<Value> {
+    let session = workspace.borrow().await?;
+    let schemas = session.schemas().await?;
+    let current = session.current_schema().await?;
+    let zone = session.time_zone().await?;
+    let server = session.server().clone();
+    drop(session);
+    let connection = workspace.connection.clone();
+    let remarks = workspace.dump().map(|dump| dump.remarks());
+    hold(workspaces).insert(id, workspace);
+    Ok(json!({
+        "workspace": id,
+        "connection": connection,
+        "server": server,
+        "schemas": schemas,
+        "schema": current,
+        "zone": zone,
+        "remarks": remarks,
+    }))
+}
+
 impl Core {
     pub fn new(
         store: Store,
@@ -170,12 +196,15 @@ impl Core {
         asker: Vec<(String, String)>,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<Notice>) {
         let (notices, receiver) = mpsc::unbounded_channel();
+        let copies = store.directory().join("copies");
+        crate::dump::remove_leftovers(&copies);
         let core = Self {
             store,
+            copies,
             secrets,
             asker,
             next: AtomicU32::new(1),
-            workspaces: Mutex::default(),
+            workspaces: Workspaces::default(),
             sheets: Mutex::default(),
             queries: Mutex::default(),
             questions: Mutex::default(),
@@ -219,6 +248,11 @@ impl Core {
             "delete-connection" => self.delete_connection(&parse(arguments)?),
             "connect" => self.connect(parse(arguments)?).await,
             "disconnect" => self.disconnect(&parse(arguments)?).await,
+            "open-dump" => self.open_dump(&parse(arguments)?),
+            "dump-changes" => self.changes(&parse(arguments)?).await,
+            "dump-unsaved" => self.is_unsaved(&parse(arguments)?),
+            "save-dump" => self.save_dump(&parse(arguments)?),
+            "drop-table" => self.drop_table(parse(arguments)?).await,
             "tables" => self.tables(parse(arguments)?).await,
             "names" => self.names(parse(arguments)?).await,
             "structure" => self.structure(parse(arguments)?).await,
@@ -310,23 +344,7 @@ impl Core {
             }
             opened => Arc::new(opened?),
         };
-        let session = workspace.borrow().await?;
-        let schemas = session.schemas().await?;
-        let current = session.current_schema().await?;
-        let zone = session.time_zone().await?;
-        let server = session.server().clone();
-        drop(session);
-        let id = self.number();
-        let connection = workspace.connection.clone();
-        hold(&self.workspaces).insert(id, workspace);
-        Ok(json!({
-            "workspace": id,
-            "connection": connection,
-            "server": server,
-            "schemas": schemas,
-            "schema": current,
-            "zone": zone,
-        }))
+        welcome(&self.workspaces, self.number(), workspace).await
     }
 
     async fn disconnect(&self, at: &InWorkspace) -> Result<Value> {
@@ -337,6 +355,7 @@ impl Core {
             Sheet::Table { workspace: of, .. } => !Arc::ptr_eq(of, &workspace),
             Sheet::Result { .. } => true,
         });
+        hold(&self.queries).retain(|_, query| !Arc::ptr_eq(&query.workspace, &workspace));
         workspace.close().await;
         Ok(Value::Null)
     }

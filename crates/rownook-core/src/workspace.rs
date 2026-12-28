@@ -1,6 +1,8 @@
 //! Everything that is open on one saved connection.
 
+use crate::dump::Dump;
 use crate::session::{Engine, Limit, Problem, Result, Session, Transaction};
+use crate::sql::quote::Dialect;
 use crate::sqlite::Sqlite;
 use crate::store::{Connection, Road};
 use crate::tunnel::Tunnel;
@@ -42,6 +44,7 @@ enum Target {
     MySql(Box<Login>),
     Postgres(Box<Login>),
     Sqlite(PathBuf),
+    Dump(Arc<Dump>),
 }
 
 /// The server of one connection, and the sessions with it that wait for work.
@@ -113,6 +116,26 @@ impl Workspace {
         Self::start(connection, target).await
     }
 
+    /// Works with a dump that was read before.
+    pub async fn open_dump(connection: Connection, dump: Arc<Dump>) -> Result<Self> {
+        Self::start(connection, Target::Dump(dump)).await
+    }
+
+    /// How statements are read before a session is there.
+    pub fn dialect(&self) -> Dialect {
+        match self.target {
+            Target::Dump(_) => Dialect::new(Engine::Sqlite, true),
+            _ => Dialect::new(self.connection.engine, false),
+        }
+    }
+
+    pub fn dump(&self) -> Option<&Arc<Dump>> {
+        match &self.target {
+            Target::Dump(dump) => Some(dump),
+            _ => None,
+        }
+    }
+
     async fn start(connection: Connection, target: Target) -> Result<Self> {
         let workspace = Self {
             connection,
@@ -129,6 +152,11 @@ impl Workspace {
         let mut login = match &self.target {
             Target::Sqlite(path) => {
                 let session = Sqlite::open(path.clone(), self.connection.read_only).await?;
+                return Ok(Arc::new(Session::Sqlite(session)));
+            }
+            Target::Dump(dump) => {
+                let schema = schema.map(str::to_owned);
+                let session = Sqlite::open_copy(Arc::clone(dump), schema).await?;
                 return Ok(Arc::new(Session::Sqlite(session)));
             }
             Target::Postgres(login) => return self.postgres(login, purpose, schema).await,

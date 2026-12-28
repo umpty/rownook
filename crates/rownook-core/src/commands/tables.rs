@@ -244,7 +244,9 @@ impl Core {
                 let names = places
                     .iter()
                     .map(|place| table.columns[*place].name.clone());
-                let dialect = session.dialect();
+                let dialect = workspace
+                    .dump()
+                    .map_or_else(|| session.dialect(), |dump| dump.dialect());
                 let mut writer = Writer::new(
                     wanted.format,
                     dialect,

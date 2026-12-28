@@ -1,10 +1,10 @@
 //! What somebody writes, and what comes back.
 
 use super::{Core, InWorkspace, Query, Running, Sheet, answer};
+use crate::dump::remarks;
 use crate::session::{Event, Limit, Outcome, Problem, Result, Session, Transaction};
 use crate::sql::classify::{self, Danger, Effect, classify};
 use crate::sql::lexer::{Token, tokens};
-use crate::sql::quote::Dialect;
 use crate::sql::split;
 use crate::store::Entry;
 use crate::value::{Column, Rows};
@@ -90,7 +90,7 @@ impl Core {
         let query = self.query(script.query)?;
         let dialect = match &*query.session.lock().await {
             Some((session, _)) => session.dialect(),
-            None => Dialect::new(query.workspace.connection.engine, false),
+            None => query.workspace.dialect(),
         };
         let text = &script.text;
         let mut statements = Vec::new();
@@ -180,7 +180,27 @@ impl Core {
             may_stop: meaning.effect == Effect::Read,
         };
         let started = Instant::now();
-        let (result, parts) = {
+        let copy = query.workspace.dump().cloned();
+        let schema_now = hold(&query.schema).clone().unwrap_or_default();
+        let defined = match copy.clone() {
+            Some(dump) => {
+                let statement = run.statement.clone();
+                tokio::task::spawn_blocking(move || dump.define(&statement, &schema_now))
+                    .await
+                    .map_err(Problem::refused)?
+            }
+            None => None,
+        };
+        let differs = match &copy {
+            Some(dump) if defined.is_none() => remarks(dump.engine, &run.statement),
+            _ => Vec::new(),
+        };
+        let (result, parts) = if let Some(result) = defined {
+            match result {
+                Ok(outcome) => (Ok(()), vec![self.part(None, outcome)]),
+                Err(problem) => (Err(problem), Vec::new()),
+            }
+        } else {
             let _running = Running::new(&query.running, Arc::clone(&session));
             self.collect(&session, &run.statement, limit).await
         };
@@ -189,7 +209,7 @@ impl Core {
             *hold(&query.schema) = session.current_schema().await.unwrap_or_default();
         }
         let schema = hold(&query.schema).clone();
-        let kept = self.store.remember(&Entry {
+        let entry = Entry {
             at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |time| time.as_secs()),
@@ -198,7 +218,13 @@ impl Core {
             statement: classify::without_secrets(dialect, &run.statement),
             milliseconds,
             problem: result.as_ref().err().map(ToString::to_string),
-        });
+        };
+        // Nothing of a file stays behind.
+        let kept = if copy.is_none() {
+            self.store.remember(&entry)
+        } else {
+            Ok(())
+        };
         let transaction = session.transaction();
         *slot = Some((session, Instant::now()));
         Ok(json!({
@@ -208,6 +234,7 @@ impl Core {
             "transaction": transaction,
             "schema": schema,
             "reconnected": is_new,
+            "remarks": differs,
             "history": kept.err().map(|problem| problem.to_string()),
         }))
     }

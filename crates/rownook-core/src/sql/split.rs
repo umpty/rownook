@@ -14,18 +14,18 @@ pub struct Span {
 
 /// Follows blocks that hold statements of their own.
 #[derive(Default)]
-struct Blocks {
+pub(crate) struct Blocks {
     words: usize,
     first: Option<String>,
     can_nest: bool,
-    depth: usize,
-    after_end: bool,
+    pub(crate) depth: usize,
+    pub(crate) after_end: bool,
     /// It takes rows from the client, which follow it in a file.
     copies: bool,
 }
 
 impl Blocks {
-    fn word(&mut self, word: &str, engine: Engine) {
+    pub(crate) fn word(&mut self, word: &str, engine: Engine) {
         const HOLDERS: [&str; 6] = [
             "PROCEDURE",
             "FUNCTION",
