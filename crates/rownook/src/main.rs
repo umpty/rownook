@@ -17,6 +17,7 @@ use std::pin::Pin;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, DragDropEvent, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -31,6 +32,8 @@ type Receiver = Arc<Lock<UnboundedReceiver<Value>>>;
 struct Windows {
     /// The windows that would lose something when they close.
     unsaved: Mutex<HashSet<String>>,
+    /// When each window was asked, as long as its page has not said that it is asking.
+    asked: Mutex<HashMap<String, Instant>>,
     next: AtomicU32,
     /// What each window still has to be told.
     mail: Mutex<HashMap<String, (UnboundedSender<Value>, Receiver)>>,
@@ -39,6 +42,9 @@ struct Windows {
     used: Mutex<HashMap<String, HashSet<u64>>>,
 }
 
+/// How long a page may take to start asking before the program goes in spite of it.
+const PATIENCE: Duration = Duration::from_secs(10);
+
 impl Windows {
     fn set_unsaved(&self, label: &str, is_unsaved: bool) {
         let mut all = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
@@ -46,20 +52,56 @@ impl Windows {
             all.insert(label.to_owned());
         } else {
             all.remove(label);
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(label);
         }
     }
 
-    /// Whether the window has to be asked before it closes. It stays so until the window says that it may go.
-    fn has_to_ask(&self, label: &str) -> bool {
-        self.unsaved
+    /// Whether the window has to be asked before it closes. It stays so until the window says that it may go, or
+    /// until its page has not answered the question for ten seconds, because a page that hangs must not hold the
+    /// program for ever.
+    fn must_ask(&self, label: &str, now: Instant) -> bool {
+        if !self
+            .unsaved
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .contains(label)
+        {
+            return false;
+        }
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(since) = asked.get(label) {
+            return now.saturating_duration_since(*since) < PATIENCE;
+        }
+        asked.insert(label.to_owned(), now);
+        true
+    }
+
+    fn has_to_ask(&self, label: &str) -> bool {
+        self.must_ask(label, Instant::now())
+    }
+
+    /// The page has begun to ask.
+    fn answered(&self, label: &str) {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(label);
     }
 
     fn with_unsaved(&self) -> Vec<String> {
-        let all = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
-        all.iter().cloned().collect()
+        let all: Vec<String> = self
+            .unsaved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect();
+        all.into_iter()
+            .filter(|label| self.has_to_ask(label))
+            .collect()
     }
 
     fn uses(&self, label: &str, workspace: u64) {
@@ -133,6 +175,10 @@ async fn call(
         },
         "unsaved" => {
             windows.set_unsaved(window.label(), input["unsaved"] == true);
+            Ok(Value::Null)
+        }
+        "asking" => {
+            windows.answered(window.label());
             Ok(Value::Null)
         }
         "close-window" => {
@@ -414,7 +460,12 @@ fn run() -> Result<(), Box<dyn Error>> {
             });
             tauri::async_runtime::spawn(listener.listen(core));
             let _ = APP.set(app.handle().clone());
-            rownook_terminate::install(|| APP.get().is_some_and(ask_before_leaving));
+            if !rownook_terminate::install(|| APP.get().is_some_and(ask_before_leaving)) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "rownook: the system cannot be made to ask before it ends the program"
+                );
+            }
             open_window(app.handle())?;
             Ok(())
         });
@@ -467,10 +518,24 @@ mod tests {
         let windows = Windows::default();
         windows.set_unsaved("main", true);
         assert!(windows.has_to_ask("main"));
+        windows.answered("main");
         assert!(windows.has_to_ask("main"), "Cancel keeps the question");
+        windows.answered("main");
         assert_eq!(windows.with_unsaved(), ["main"]);
         windows.set_unsaved("main", false);
         assert!(!windows.has_to_ask("main"));
         assert_eq!(windows.with_unsaved(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_page_that_does_not_answer_does_not_hold_the_program() {
+        let windows = Windows::default();
+        let start = Instant::now();
+        windows.set_unsaved("main", true);
+        assert!(windows.must_ask("main", start));
+        assert!(windows.must_ask("main", start + Duration::from_secs(9)));
+        assert!(!windows.must_ask("main", start + Duration::from_secs(10)));
+        windows.answered("main");
+        assert!(windows.must_ask("main", start + Duration::from_secs(30)));
     }
 }
