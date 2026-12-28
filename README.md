@@ -4,7 +4,7 @@
 
 Browses, edits and queries MySQL, MariaDB, SQLite and PostgreSQL databases.
 
-Not released yet, see the [roadmap](docs/roadmap.md).
+See the [roadmap](docs/roadmap.md).
 
 ## Install and update
 
