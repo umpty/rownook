@@ -12,6 +12,8 @@ pub struct Dialect {
     pub engine: Engine,
     /// A backslash in a string is an ordinary character.
     pub plain_backslash: bool,
+    /// Not a database of its own, but a copy of a dump that this engine reads.
+    pub copy_of: Option<Engine>,
 }
 
 impl Dialect {
@@ -19,7 +21,13 @@ impl Dialect {
         Self {
             engine,
             plain_backslash: plain_backslash || !engine.is_mysql(),
+            copy_of: None,
         }
+    }
+
+    /// The server whose rules hold here, although `SQLite` holds the rows.
+    pub fn stands_for(self) -> Option<Engine> {
+        self.copy_of.filter(|engine| *engine != Engine::Sqlite)
     }
 
     /// A name of a table, column or schema.
@@ -76,6 +84,11 @@ impl Dialect {
         };
         let text = std::str::from_utf8(cell).ok();
         match (tag, kind, text) {
+            (Tag::Plain, Kind::Boolean, Some(text @ ("true" | "false")))
+                if self.copy_of.is_some() =>
+            {
+                Ok(text.to_owned())
+            }
             (Tag::Integer | Tag::Real, _, Some(text)) => Ok(real(text)),
             (Tag::Blob, ..) => Ok(self.bytes(cell)),
             (Tag::Plain, Kind::Bit, _) if self.engine.is_mysql() => {
@@ -113,7 +126,7 @@ impl Dialect {
 }
 
 /// `SQLite` prints the special numbers, and reads only numbers too large to hold.
-fn real(text: &str) -> String {
+pub(crate) fn real(text: &str) -> String {
     match text {
         "Inf" => "9e999".to_owned(),
         "-Inf" => "-9e999".to_owned(),

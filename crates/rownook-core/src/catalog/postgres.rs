@@ -1,17 +1,9 @@
-use super::{Entry, Key, Relation, Table, TableColumn, TableKind, Trigger, missing};
+use super::{
+    Entry, Key, Relation, Row, Table, TableColumn, TableKind, Trigger, missing, number, text,
+};
 use crate::session::{Result, Session};
 use crate::sql::quote::Dialect;
 use crate::wire::postgres::kind_of;
-
-type Row = Vec<Option<String>>;
-
-fn text(row: &mut Row, at: usize) -> String {
-    row.get_mut(at).and_then(Option::take).unwrap_or_default()
-}
-
-fn number(row: &Row, at: usize) -> Option<u64> {
-    row.get(at)?.as_deref()?.parse().ok()
-}
 
 fn is_true(row: &Row, at: usize) -> bool {
     row.get(at).and_then(Option::as_deref) == Some("true")

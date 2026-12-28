@@ -1,5 +1,6 @@
 //! Files of `SQLite`, on a thread of their own because the library waits for the disk.
 
+use crate::dump::{Dump, connect};
 use crate::session::{
     Engine, Event, Limit, Outcome, Problem, Protection, Result, Server, Transaction,
 };
@@ -37,6 +38,7 @@ pub struct Sqlite {
     jobs: std::sync::mpsc::Sender<Job>,
     interrupt: InterruptHandle,
     state: Arc<State>,
+    copy: Option<Arc<Dump>>,
 }
 
 impl std::fmt::Debug for Sqlite {
@@ -66,7 +68,7 @@ pub(crate) fn kind(declared: &str) -> Kind {
 }
 
 /// The shortest digits that name exactly this number, in a form that is read as a real again.
-fn real(number: f64) -> String {
+pub(crate) fn real(number: f64) -> String {
     if number.is_infinite() {
         return if number > 0.0 { "Inf" } else { "-Inf" }.to_owned();
     }
@@ -82,7 +84,7 @@ fn real(number: f64) -> String {
     }
 }
 
-fn explain(error: &rusqlite::Error) -> Problem {
+pub(crate) fn explain(error: &rusqlite::Error) -> Problem {
     match error {
         rusqlite::Error::SqliteFailure(code, _) if code.code == ErrorCode::OperationInterrupted => {
             Problem::Stopped
@@ -125,7 +127,7 @@ fn send(events: &mpsc::Sender<Event>, event: Event) -> Result<()> {
     events.blocking_send(event).map_err(|_| Problem::Stopped)
 }
 
-fn answer(connection: &Connection, job: &Job) -> Result<()> {
+fn answer(connection: &Connection, copy: Option<&Dump>, job: &Job) -> Result<()> {
     let mut statement = connection
         .prepare(&job.statement)
         .map_err(|error| explain(&error))?;
@@ -135,10 +137,14 @@ fn answer(connection: &Connection, job: &Job) -> Result<()> {
         .columns()
         .map(|column| {
             let declared = column.decl_type().unwrap_or_default();
-            Column::new(column.name(), kind(declared), declared)
+            let (kind, type_name) = copy
+                .and_then(|copy| copy.kind(declared))
+                .unwrap_or_else(|| (kind(declared), declared.to_owned()));
+            Column::new(column.name(), kind, type_name)
         })
         .collect();
     let width = columns.len();
+    let kinds: Vec<Kind> = columns.iter().map(|column| column.kind).collect();
     let mut outcome = Outcome::default();
     if width > 0 {
         send(&job.events, Event::Columns(columns))?;
@@ -151,9 +157,13 @@ fn answer(connection: &Connection, job: &Job) -> Result<()> {
             outcome.cut = true;
             break;
         }
-        for place in 0..width {
+        for (place, kind) in kinds.iter().enumerate() {
             match row.get_ref(place).map_err(|error| explain(&error))? {
                 ValueRef::Null => rows.push_tagged(Tag::Null, &[]),
+                // PostgreSQL has these words, and SQLite only numbers for them.
+                ValueRef::Integer(number @ (0 | 1)) if *kind == Kind::Boolean => {
+                    rows.push_tagged(Tag::Plain, if number == 1 { b"true" } else { b"false" });
+                }
                 ValueRef::Integer(number) => {
                     rows.push_tagged(Tag::Integer, number.to_string().as_bytes());
                 }
@@ -191,14 +201,28 @@ fn answer(connection: &Connection, job: &Job) -> Result<()> {
 
 impl Sqlite {
     pub async fn open(path: PathBuf, read_only: bool) -> Result<Self> {
+        Self::start(None, move || open(&path, read_only)).await
+    }
+
+    /// A session with the copy of a dump. Names without a schema belong to `schema`.
+    pub async fn open_copy(copy: Arc<Dump>, schema: Option<String>) -> Result<Self> {
+        let known = Arc::clone(&copy);
+        Self::start(Some(copy), move || connect(&known, schema.as_deref())).await
+    }
+
+    async fn start(
+        copy: Option<Arc<Dump>>,
+        open: impl FnOnce() -> Result<Connection> + Send + 'static,
+    ) -> Result<Self> {
         let state = Arc::new(State::default());
         let known = Arc::clone(&state);
+        let dump = copy.clone();
         let (jobs, waiting) = std::sync::mpsc::channel::<Job>();
         let (ready, opened) = oneshot::channel();
         std::thread::Builder::new()
             .name("sqlite".to_owned())
             .spawn(move || {
-                let connection = match open(&path, read_only) {
+                let connection = match open() {
                     Ok(connection) => connection,
                     Err(problem) => {
                         let _ = ready.send(Err(problem));
@@ -210,7 +234,14 @@ impl Sqlite {
                 }
                 for (number, job) in (1..).zip(waiting) {
                     *hold(&known.running) = number;
-                    let result = answer(&connection, &job);
+                    let before = connection.total_changes();
+                    let result = answer(&connection, dump.as_deref(), &job);
+                    if let Some(dump) = dump
+                        .as_ref()
+                        .filter(|_| connection.total_changes() > before)
+                    {
+                        dump.touch();
+                    }
                     *hold(&known.running) = 0;
                     known
                         .in_transaction
@@ -233,11 +264,17 @@ impl Sqlite {
             jobs,
             interrupt,
             state,
+            copy,
         })
     }
 
     pub fn server(&self) -> &Server {
         &self.server
+    }
+
+    /// The dump behind this session, when there is one.
+    pub(crate) fn copy(&self) -> Option<&Arc<Dump>> {
+        self.copy.as_ref()
     }
 
     pub fn transaction(&self) -> Transaction {

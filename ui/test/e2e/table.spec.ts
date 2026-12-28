@@ -77,6 +77,7 @@ test('a new row is filled in and kept', async ({ page, app }) => {
   await expect
     .poll(async () => (await cells(page))[0])
     .toEqual(['DEFAULT', 'DEFAULT', 'DEFAULT', 'DEFAULT']);
+  await expect(page.locator('.grid-cell[data-typed="true"]:visible')).toHaveCount(0);
   await page.keyboard.type('Dana');
   await page.keyboard.press('Tab');
   await page.keyboard.type('new');

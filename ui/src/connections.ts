@@ -1,6 +1,6 @@
-import { call, nothing, Trouble } from './core.ts';
+import { call, nothing, Trouble, words } from './core.ts';
 import { ask, facts, tell } from './dialog.ts';
-import { button, el, fill } from './dom.ts';
+import { button, el, fill, keys } from './dom.ts';
 import { check, choose, field, segments, text } from './fields.ts';
 import { type Connection, connected, connection, newConnection, type Opened } from './model.ts';
 import { z } from './shape.ts';
@@ -97,13 +97,15 @@ export class Connections {
   readonly #list = el('ul', { class: 'side-list' });
   readonly #form = el('form', { class: 'connection' });
   readonly #opened: (opened: Opened) => void;
+  readonly #openFile: () => void;
   #all: readonly Connection[] = [];
   #now: Connection = newConnection;
   #password: string | undefined;
   #isBusy = false;
 
-  constructor(opened: (opened: Opened) => void) {
+  constructor(opened: (opened: Opened) => void, openFile: () => void) {
     this.#opened = opened;
+    this.#openFile = openFile;
     this.element = el(
       'main',
       { class: 'split' },
@@ -114,6 +116,12 @@ export class Connections {
           'div',
           { class: 'side-head' },
           el('h1', {}, 'Connections'),
+          button('Open .sql file', () => this.#openFile(), {
+            icon: 'open',
+            kind: 'plain',
+            isBare: true,
+            keys: keys('O'),
+          }),
           button('New connection', () => this.#choose(newConnection), {
             icon: 'add',
             kind: 'plain',
@@ -434,7 +442,7 @@ export class Connections {
       }
       return true;
     } catch (error) {
-      await tell('Not saved', el('p', {}, error instanceof Error ? error.message : String(error)));
+      await tell('Not saved', el('p', {}, words(error)));
       return false;
     }
   }
@@ -462,19 +470,19 @@ export class Connections {
     }
     this.#isBusy = true;
     this.#drawForm();
+    let opened: Opened | undefined;
+    let trouble: string | undefined;
     try {
-      const opened = await connect(this.#now, this.#password);
-      if (opened) {
-        this.#opened(opened);
-      }
+      opened = await connect(this.#now, this.#password);
     } catch (error) {
-      await tell(
-        'Not connected',
-        el('p', {}, error instanceof Error ? error.message : String(error)),
-      );
-    } finally {
-      this.#isBusy = false;
-      this.#drawForm();
+      trouble = words(error);
+    }
+    this.#isBusy = false;
+    this.#drawForm();
+    if (opened) {
+      this.#opened(opened);
+    } else if (trouble !== undefined) {
+      await tell('Not connected', el('p', {}, trouble));
     }
   }
 }

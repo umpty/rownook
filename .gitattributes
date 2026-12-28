@@ -1,1 +1,2 @@
 * text=auto eol=lf
+crates/rownook-core/tests/dumps/* -text

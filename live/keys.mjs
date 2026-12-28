@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { makeMany } from './many.mjs';
+import { nosy } from './nosy.mjs';
 
 const [out] = process.argv.slice(2);
 const store = join(homedir(), 'Library/Application Support/io.github.umpty.rownook');
@@ -93,8 +94,9 @@ async function until(what, look) {
 const file = join(tmpdir(), 'many.sqlite');
 makeMany(file);
 mkdirSync(store, { recursive: true });
-const connection = { id: 'a1', name: 'live', engine: 'sqlite', environment: 'production', file };
-writeFileSync(join(store, 'connections.json'), JSON.stringify({ version: 1, content: [connection] }));
+const connect = (connection) =>
+  writeFileSync(join(store, 'connections.json'), JSON.stringify({ version: 1, content: [connection] }));
+connect({ id: 'a1', name: 'live', engine: 'sqlite', environment: 'production', file });
 
 run('open', '/Applications/rownook.app');
 await sleep(6000);
@@ -175,6 +177,31 @@ await sleep(20000);
 results.idle = `${before} to ${time()} in 20 s`;
 check('opens no connection', !run('bash', '-c', `lsof -nP -a -i -p ${pid} || true`));
 run(keys, 'cmd+q');
-await until('quits', () => run('bash', '-c', 'pgrep -x rownook || true') === '');
+const isGone = () => run('bash', '-c', 'pgrep -x rownook || true') === '';
+await until('quits', isGone);
+
+// A password is typed and saved. The next start has to find it by itself.
+const secret = 'marker-password';
+const { server, heard } = await nosy();
+connect({ id: 'a2', name: 'far', engine: 'postgres', user: 'someone', port: server.address().port });
+run('open', '/Applications/rownook.app');
+await sleep(4000);
+// From the name over environment, road, host, port and user to the password, and on to Save.
+run(keys, ...Array(6).fill('tab'), secret, ...Array(4).fill('tab'), 'return');
+await sleep(2000);
+run(keys, 'cmd+q');
+await until('quits again', isGone);
+check('has signed in to nobody yet', heard.length === 0, heard.length);
+const holds = run('bash', '-c', `grep -rl ${secret} '${store}' || true`);
+check('writes no password into a file', holds === '', holds);
+run('open', '/Applications/rownook.app');
+await sleep(4000);
+run(keys, 'return');
+await until('finds the password again', () => heard.length > 0);
+check('it is the one that was typed', heard[0] === secret);
+run(keys, 'return', 'cmd+q');
+await until('quits at the end', isGone);
+server.close();
 check('used by keys', process.exitCode === undefined, JSON.stringify(results));
 writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));
+process.exit();

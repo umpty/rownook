@@ -200,6 +200,7 @@ textarea {
 }
 
 input[type="checkbox"] {
+  margin: 0;
   inline-size: var(--size-icon);
   block-size: var(--size-icon);
   accent-color: var(--accent);
@@ -226,6 +227,7 @@ input[type="checkbox"] {
 
 .segments {
   display: inline-flex;
+  align-self: start;
   justify-self: start;
   min-inline-size: 0;
   padding: 0;
@@ -302,7 +304,14 @@ dialog h2 {
   flex-direction: column;
   gap: var(--space-3);
   min-block-size: 0;
+  margin: calc(-1 * var(--space-1));
+  padding: var(--space-1);
   overflow: auto;
+}
+
+.checks {
+  display: grid;
+  justify-items: start;
 }
 
 .facts {

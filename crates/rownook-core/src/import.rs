@@ -4,7 +4,7 @@ use crate::catalog::{Table, TableColumn};
 use crate::csv::{Field, Reader, Record, separator};
 use crate::edit::{Input, literal};
 use crate::job::Job;
-use crate::session::{Engine, Event, Limit, Outcome, Problem, Result, Session, Transaction};
+use crate::session::{Engine, Limit, Outcome, Problem, Result, Session, Transaction, last_outcome};
 use crate::sql::split::Splitter;
 use crate::value::{Kind, Tag};
 use flate2::read::MultiGzDecoder;
@@ -97,17 +97,11 @@ fn lines(text: &[u8]) -> u64 {
 }
 
 async fn run(session: &Session, statement: &[u8]) -> Result<Outcome> {
-    let (sender, mut events) = mpsc::channel(4);
-    let last = async {
-        let mut last = Outcome::default();
-        while let Some(event) = events.recv().await {
-            if let Event::Done(outcome) = event {
-                last = outcome;
-            }
-        }
-        last
-    };
-    let (ran, last) = tokio::join!(session.run(statement, Limit::EVERYTHING, sender), last);
+    let (sender, events) = mpsc::channel(4);
+    let (ran, last) = tokio::join!(
+        session.run(statement, Limit::EVERYTHING, sender),
+        last_outcome(events)
+    );
     match ran {
         Err(Problem::Server { code, .. }) if code.starts_with(EMPTY) => Ok(Outcome::default()),
         ran => ran.map(|()| last),
@@ -177,7 +171,7 @@ async fn copy(
     let Session::Postgres(session) = session else {
         return Err(Problem::refused("Only PostgreSQL copies rows this way"));
     };
-    let (sender, mut events) = mpsc::channel(4);
+    let (sender, events) = mpsc::channel(4);
     let (sink, rows) = mpsc::channel(2);
     let feed = async {
         let supplied = supply(held, pieces, &sink, line, job).await;
@@ -187,17 +181,8 @@ async fn copy(
         drop(sink);
         supplied
     };
-    let last = async {
-        let mut last = Outcome::default();
-        while let Some(event) = events.recv().await {
-            if let Event::Done(outcome) = event {
-                last = outcome;
-            }
-        }
-        last
-    };
     let run = session.run(statement, Limit::EVERYTHING, sender, Some(rows));
-    let (ran, supplied, last) = tokio::join!(run, feed, last);
+    let (ran, supplied, last) = tokio::join!(run, feed, last_outcome(events));
     supplied?;
     ran.map(|()| last)
 }

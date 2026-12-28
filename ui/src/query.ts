@@ -1,8 +1,9 @@
 import { copyRows, type Format } from './clipboard.ts';
-import { call, nothing } from './core.ts';
+import { call, nothing, words } from './core.ts';
 import { ask, menu, tell } from './dialog.ts';
 import { button, el, fill, keys, pause } from './dom.ts';
 import { Editor, type Names } from './editor.ts';
+import { exportRows } from './export.ts';
 import { choose, field, text } from './fields.ts';
 import { Grid } from './grid.ts';
 import { openLibrary } from './library.ts';
@@ -18,7 +19,6 @@ import {
 import { rows } from './review.ts';
 import { readCells } from './rows.ts';
 import { z } from './shape.ts';
-import { exportRows } from './transfer.ts';
 import { openValue } from './value.ts';
 
 type Where = {
@@ -26,7 +26,8 @@ type Where = {
   readonly schema: string;
   readonly engine: Engine;
   readonly environment: Environment;
-  readonly changed: () => void;
+  /** The text changed, or something ran. */
+  readonly changed: (hasRun: boolean) => void;
 };
 
 type Result = {
@@ -47,10 +48,6 @@ const repeat = 200;
 
 function duration(milliseconds: number): string {
   return milliseconds < 1000 ? `${milliseconds} ms` : `${(milliseconds / 1000).toFixed(1)} s`;
-}
-
-function words(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** A text with statements, and what came back. */
@@ -77,7 +74,7 @@ export class QueryView {
     this.editor = new Editor({
       text: content,
       engine: where.engine,
-      change: where.changed,
+      change: () => where.changed(false),
       run: (all) => void this.run(all),
     });
     this.element = el(
@@ -214,7 +211,11 @@ export class QueryView {
         if (chosen.length > 1) {
           this.#status.textContent = `Running ${at + 1} of ${chosen.length}`;
         }
-        if (!(await this.#confirm(statement))) {
+        const before = this.#status.textContent;
+        this.#status.textContent = '';
+        const isWanted = await this.#confirm(statement);
+        this.#status.textContent = before;
+        if (!isWanted) {
           this.#status.textContent = at === 0 ? 'Not run' : `${at} of ${chosen.length} run`;
           break;
         }
@@ -228,7 +229,7 @@ export class QueryView {
           this.#status.textContent = left > 0 ? `Stopped here, ${left} not run` : 'Stopped here';
           break;
         }
-        this.#status.textContent = `${at + 1} run`;
+        this.#status.textContent = `${at + 1} ${at === 0 ? 'statement' : 'statements'} run`;
       }
     } catch (error) {
       this.#status.textContent = '';
@@ -236,7 +237,7 @@ export class QueryView {
     } finally {
       this.#isRunning = false;
       this.#draw();
-      this.#where.changed();
+      this.#where.changed(true);
     }
   }
 
@@ -328,6 +329,7 @@ export class QueryView {
   #drawResult({ part, answer, statement }: Result): void {
     const notes = [
       part?.outcome.cut ? `First ${rows(part.count)}, there are more` : undefined,
+      part?.sheet && !part.outcome.cut ? rows(part.count) : undefined,
       part?.outcome.affected === null || part === undefined
         ? undefined
         : `${rows(part.outcome.affected)} affected`,
@@ -335,6 +337,7 @@ export class QueryView {
       part?.outcome.note || undefined,
       part && part.outcome.warnings > 0 ? `${part.outcome.warnings} warnings` : undefined,
       duration(answer.milliseconds),
+      answer.remarks.length > 0 ? `As SQLite does it: ${answer.remarks.join(', ')}` : undefined,
       answer.reconnected ? 'New connection: variables and temporary tables are gone' : undefined,
       answer.history === null ? undefined : `Not in the history: ${answer.history}`,
     ];
@@ -342,6 +345,7 @@ export class QueryView {
       'p',
       { class: 'result-notes' },
       ...notes.filter((note) => note !== undefined).map((note) => el('span', {}, note)),
+      el('span', { class: 'gap' }),
       part?.sheet
         ? button('Export', () => void exportRows('query', { query: this.#query, statement }), {
             kind: 'plain',

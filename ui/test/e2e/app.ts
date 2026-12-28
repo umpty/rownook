@@ -93,7 +93,7 @@ export const test = base.extend<{ app: App }>({
 /** Opens a file through the form. */
 export async function connect(page: Page, file: string, environment = 'None'): Promise<void> {
   await page.getByText('SQLite', { exact: true }).click();
-  await page.getByLabel('File').fill(file);
+  await page.getByRole('textbox', { name: 'File', exact: true }).fill(file);
   await page.getByText(environment, { exact: true }).click();
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   // The first tab comes when the tables are there.
@@ -103,7 +103,7 @@ export async function connect(page: Page, file: string, environment = 'None'): P
 }
 
 export async function openTable(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+  await page.getByRole('navigation').getByTitle(name, { exact: true }).click();
   await expect(
     page.getByRole('grid', { name, exact: true }).getByRole('gridcell').first(),
   ).not.toBeEmpty();

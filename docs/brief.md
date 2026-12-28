@@ -60,6 +60,9 @@ In [roadmap.md](roadmap.md).
 | A password in a file | The store of the system, or asking | `a_password_is_in_no_file`, and the live tests on each system |
 | A connection that is not encrypted, unseen | Refused, unless it was chosen. The bar says it in words | `says_whom_it_talks_to`, `signs_in_and_says_whom_it_talks_to` |
 | A value runs as code | Text nodes only, a strict policy, one command | `text of a stranger stays text`, and the live tests on each system |
+| Saving a SQL file loses or changes something nobody touched | What was not changed is copied byte for byte, changed cells are read back, and the new file is read and counted before it gets its name | `real_dumps_keep_every_byte`, `only_what_changed_differs`, `a_changed_file_is_what_a_server_makes_of_it`, `a_changed_file_is_what_postgres_makes_of_it` |
+| A SQL file runs something | Nothing in it is run, and a query can only read and change rows of the copy | `nothing_in_a_file_is_carried_out`, `nothing_reaches_beyond_the_copy` |
+| A query on a SQL file answers in another way than the server | The bar says that it is a copy, and the result names what differs | `names_what_works_in_another_way` |
 | An export is not complete | One moment for all tables, a file gets its name when everything is in it, and what is left out is named | `a_database_comes_back_equal`, `a_schema_comes_back_equal`, `works_with_the_programs_of_the_servers`, `an_export_names_what_it_leaves_out`, `an_export_of_something_else_leaves_no_file` |
 
 ## Updates

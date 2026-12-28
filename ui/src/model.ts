@@ -58,7 +58,7 @@ const protection = z.object({
   version: z.string().optional(),
 });
 
-const opened = z.object({
+export const opened = z.object({
   workspace: z.number(),
   connection,
   server: z.object({
@@ -71,6 +71,8 @@ const opened = z.object({
   schemas: z.array(z.string()),
   schema: z.string().nullable(),
   zone: z.string().nullable(),
+  /** What to know about a file of statements. A server has none. */
+  remarks: z.array(z.string()).nullable(),
 });
 export type Opened = z.infer<typeof opened>;
 
@@ -207,15 +209,30 @@ export type Input =
   | { readonly kind: 'text'; readonly value: string }
   | { readonly kind: 'hex'; readonly value: string };
 
-export const plan = z.object({
-  table: z.string(),
-  steps: z.array(
+const step = z.object({
+  verb: z.enum(['update', 'delete', 'insert']),
+  row: z.string(),
+  statement: z.string(),
+});
+
+export const dumpChanges = z.object({
+  tables: z.array(
     z.object({
-      verb: z.enum(['update', 'delete', 'insert']),
-      row: z.string(),
-      statement: z.string(),
+      table: z.string(),
+      changed: z.number(),
+      added: z.number(),
+      removed: z.number(),
+      is_new: z.boolean(),
+      is_dropped: z.boolean(),
     }),
   ),
+  changes: z.array(step),
+  is_cut: z.boolean(),
+});
+
+export const plan = z.object({
+  table: z.string(),
+  steps: z.array(step),
   along: z.array(z.object({ table: z.string(), rows: z.number(), rule: z.string() })),
   triggers: z.array(z.string()),
   atomic: z.boolean(),
@@ -270,6 +287,8 @@ export const ran = z.object({
   transaction: z.enum(['none', 'open']),
   schema: z.string().nullable(),
   reconnected: z.boolean(),
+  /** What a copy of a file works out by its own rules. */
+  remarks: z.array(z.string()),
   history: z.string().nullable(),
 });
 export type Ran = z.infer<typeof ran>;
@@ -295,19 +314,20 @@ export const progress = z.object({
   rows: z.number(),
   bytes: z.number(),
   total: z.number(),
-  done: z
-    .object({
-      rows: z.number(),
-      tables: z.number().optional(),
-      views: z.number().optional(),
-      statements: z.number().optional(),
-      bytes: z.number().optional(),
-      left_out: z.array(z.string()).optional(),
-    })
-    .nullable(),
+  done: z.unknown(),
   problem: z.string().nullable(),
 });
 export type Progress = z.infer<typeof progress>;
+
+export const report = z.object({
+  rows: z.number(),
+  tables: z.number().optional(),
+  views: z.number().optional(),
+  statements: z.number().optional(),
+  bytes: z.number().optional(),
+  left_out: z.array(z.string()).optional(),
+});
+export type Report = z.infer<typeof report>;
 
 export const favourites = z.array(z.object({ name: z.string(), statement: z.string() }));
 export type Favourite = z.infer<typeof favourites>[number];
@@ -321,5 +341,7 @@ export const notice = z
       secret: z.boolean(),
     }),
     z.object({ event: z.literal('menu'), item: z.string() }),
+    z.object({ event: z.literal('file'), file: z.string(), name: z.string() }),
+    z.object({ event: z.literal('drag'), over: z.boolean() }),
   ])
   .nullable();
