@@ -116,7 +116,13 @@ const SIGNS: [(Engine, &[(&str, u32)]); 3] = [
 /// Which server a file is for. Most programs write their name into the first lines.
 pub(super) fn engine_of(start: &[u8]) -> Engine {
     let text = String::from_utf8_lossy(&start[..start.len().min(1 << 16)]).to_lowercase();
-    let first: String = text.chars().take(1000).collect();
+    // A name in the data says nothing.
+    let head = ["create table", "insert into"]
+        .iter()
+        .filter_map(|word| text.find(word))
+        .min()
+        .unwrap_or(text.len());
+    let first = &text[..head];
     let mut best = (Engine::MySql, 0);
     for (engine, signs) in SIGNS {
         let name = match engine {
