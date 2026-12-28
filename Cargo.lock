@@ -3187,6 +3187,7 @@ dependencies = [
  "rfd",
  "rlimit",
  "rownook-core",
+ "rownook-terminate",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -3221,6 +3222,13 @@ dependencies = [
  "tokio-rustls",
  "unicode-normalization",
  "zip",
+]
+
+[[package]]
+name = "rownook-terminate"
+version = "0.1.0"
+dependencies = [
+ "objc2",
 ]
 
 [[package]]

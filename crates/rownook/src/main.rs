@@ -350,6 +350,19 @@ fn choose(app: &AppHandle, item: &str) {
     }
 }
 
+/// Asks every window with changes that are not saved. `true` when the program has to stay for the answers.
+fn ask_before_leaving(app: &AppHandle) -> bool {
+    let windows = app.state::<Windows>();
+    let asking = windows.with_unsaved();
+    for label in &asking {
+        let (sender, _) = windows.mail(label);
+        let _ = sender.send(json!({ "event": "menu", "item": "close" }));
+    }
+    !asking.is_empty()
+}
+
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
 fn run() -> Result<(), Box<dyn Error>> {
     // macOS gives a program 256 open files, and each database of a SQL file takes some.
     #[cfg(unix)]
@@ -400,6 +413,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 }
             });
             tauri::async_runtime::spawn(listener.listen(core));
+            let _ = APP.set(app.handle().clone());
+            rownook_terminate::install(|| APP.get().is_some_and(ask_before_leaving));
             open_window(app.handle())?;
             Ok(())
         });
@@ -411,14 +426,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             RunEvent::ExitRequested {
                 api, code: None, ..
             } => {
-                let windows = app.state::<Windows>();
-                let asking = windows.with_unsaved();
-                if !asking.is_empty() {
+                if ask_before_leaving(app) {
                     api.prevent_exit();
-                    for label in asking {
-                        let (sender, _) = windows.mail(&label);
-                        let _ = sender.send(json!({ "event": "menu", "item": "close" }));
-                    }
                 }
             }
             RunEvent::Exit => app.state::<Arc<Core>>().close(),

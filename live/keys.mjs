@@ -185,7 +185,16 @@ await sleep(800);
 for (const [how, quit] of [
   ['first cmd+q', () => run(keys, 'cmd+q')],
   ['second cmd+q', () => run(keys, 'cmd+q')],
-  ['quit event', () => run('osascript', '-e', 'tell application "rownook" to quit')],
+  [
+    'quit event',
+    () => {
+      try {
+        run('osascript', '-e', 'tell application "rownook" to quit');
+      } catch {
+        // The program answers that it was cancelled.
+      }
+    },
+  ],
   ['third cmd+q', () => run(keys, 'cmd+q')],
 ]) {
   quit();
