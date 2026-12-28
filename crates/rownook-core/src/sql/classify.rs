@@ -196,6 +196,27 @@ pub fn classify(dialect: Dialect, statement: &str) -> Meaning {
     }
 }
 
+/// A statement that a connection for reading may not send: one that could change something, or that gives writing back to the session.
+pub fn breaks_read_only(dialect: Dialect, statement: &str) -> bool {
+    if classify(dialect, statement).effect == Effect::Write {
+        return true;
+    }
+    let code = Code::new(dialect, statement);
+    let first = code.pieces.first().map(|(piece, _)| piece);
+    if first.is_some_and(|piece| piece.is(statement, "RESET")) && code.has(&["ALL"]) {
+        return true;
+    }
+    code.pieces.iter().any(|(piece, _)| {
+        let word = statement[piece.start..piece.end].to_ascii_uppercase();
+        let is_text = matches!(piece.token, Token::Word | Token::Name | Token::Text);
+        (piece.token == Token::Word && word == "WRITE")
+            || (is_text
+                && ["TRANSACTION_READ_ONLY", "TX_READ_ONLY", "SET_CONFIG"]
+                    .iter()
+                    .any(|hint| word.contains(hint)))
+    })
+}
+
 /// The statement without anything that could be a password, for the history.
 pub fn without_secrets(dialect: Dialect, statement: &str) -> String {
     const HINTS: [&str; 9] = [
@@ -211,9 +232,13 @@ pub fn without_secrets(dialect: Dialect, statement: &str) -> String {
     ];
     let pieces = tokens(dialect, statement);
     let has_hint = pieces.iter().any(|piece| {
-        piece.token == Token::Word && {
-            let word = statement[piece.start..piece.end].to_ascii_uppercase();
-            HINTS.iter().any(|hint| word.contains(hint))
+        let word = statement[piece.start..piece.end].to_ascii_uppercase();
+        match piece.token {
+            Token::Word => HINTS.iter().any(|hint| word.contains(hint)),
+            Token::Text => ["PASSWORD", "PASSWD", "PWD"]
+                .iter()
+                .any(|hint| word.contains(hint)),
+            _ => false,
         }
     });
     if !has_hint {
@@ -329,9 +354,63 @@ mod tests {
             "SELECT AES_ENCRYPT(a, 'marker')",
         ] {
             let clean = without_secrets(dialect, statement);
-            assert!(!clean.contains("marker"), "{clean}");
+            assert!(!clean.contains("marker"), "{statement}");
         }
         let plain = "SELECT 'marker' FROM a";
         assert_eq!(without_secrets(dialect, plain), plain);
+    }
+
+    #[test]
+    fn a_connection_for_reading_stays_one() {
+        for engine in [Engine::MySql, Engine::Postgres] {
+            let dialect = Dialect::new(engine, false);
+            for statement in [
+                "UPDATE a SET n = 1",
+                "SET GLOBAL x = 1",
+                "SET SESSION TRANSACTION READ WRITE",
+                "START TRANSACTION READ WRITE",
+                "BEGIN /* a */ READ WRITE",
+                "SET @@session.transaction_read_only = 0",
+                "SET SESSION tx_read_only = OFF",
+                "SET default_transaction_read_only = off",
+                "SET \"Default_Transaction_Read_Only\" TO off",
+                "RESET default_transaction_read_only",
+                "RESET ALL",
+                "SELECT set_config('default_transaction_read_only', 'off', false)",
+                "SELECT \"set_config\"('x', 'off', false)",
+                "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+            ] {
+                assert!(breaks_read_only(dialect, statement), "{statement}");
+            }
+            for statement in [
+                "SELECT * FROM a WHERE mode = 'write'",
+                "SELECT @@global.read_only",
+                "SHOW VARIABLES LIKE 'read_only'",
+                "START TRANSACTION READ ONLY",
+                "BEGIN",
+                "COMMIT",
+                "USE a",
+                "SET search_path = b",
+                "SET NAMES utf8mb4",
+            ] {
+                assert!(!breaks_read_only(dialect, statement), "{statement}");
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_passwords_out_of_other_places() {
+        let dialect = Dialect::new(Engine::Postgres, false);
+        for statement in [
+            "ALTER ROLE a PASSWORD $$marker$$",
+            "ALTER ROLE a PASSWORD $x$marker$x$",
+            "ALTER ROLE a PASSWORD E'marker'",
+            "CREATE SUBSCRIPTION s CONNECTION 'host=h password=marker' PUBLICATION p",
+            "SELECT dblink_connect('host=h user=u password=marker')",
+            "SELECT dblink_connect('host=h user=u PassWord = marker')",
+        ] {
+            let clean = without_secrets(dialect, statement);
+            assert!(!clean.contains("marker"), "{statement}");
+        }
     }
 }

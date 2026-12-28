@@ -2,7 +2,7 @@
 
 use super::{Core, InWorkspace, Query, Running, Sheet, answer};
 use crate::dump::remarks;
-use crate::session::{Event, Limit, Outcome, Problem, Result, Session, Transaction};
+use crate::session::{Engine, Event, Limit, Outcome, Problem, Result, Session, Transaction};
 use crate::sql::classify::{self, Danger, Effect, classify};
 use crate::sql::lexer::{Token, tokens};
 use crate::sql::split;
@@ -152,6 +152,14 @@ impl Core {
 
     pub(super) async fn run(&self, run: Run) -> Result<Value> {
         let query = self.query(run.query)?;
+        if query.workspace.connection.read_only {
+            let dialect = query.workspace.dialect();
+            if dialect.engine != Engine::Sqlite
+                && classify::breaks_read_only(dialect, &run.statement)
+            {
+                return Err(Problem::refused("This connection is read only"));
+            }
+        }
         let mut slot = query.session.lock().await;
         let mut is_new = false;
         if let Some((session, since)) = slot.take() {

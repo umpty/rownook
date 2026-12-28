@@ -25,6 +25,7 @@ Fill in a connection and press return.
 - **Address, socket or SSH.** SSH runs the `ssh` of your system, so its keys, agent, configuration and known hosts work as they do in a terminal. No port is opened on your machine. The passphrase of a key and the password of SSH are asked for once, and forgotten when you disconnect.
 - **Encryption** is required, unless the server is on your own machine or behind SSH. A certificate that nobody vouches for is shown with its fingerprint, and you can trust that one. The bar at the top always says how the connection is protected.
 - **PostgreSQL** shows one database at a time, with its schemas in the list. Without a name it is the database of the user.
+- **Read only** refuses every statement that could change something, and the tables cannot be changed. The bar says so.
 - **Environment** colours the bar: red for production. There, every change asks once more.
 - **Passwords** go to the Keychain, the Credential Manager or the Secret Service. When there is none, rownook asks each time. They are never in a file.
 
@@ -57,11 +58,10 @@ Values are shown as the server has them, with every digit. `NULL`, an empty text
 | Ctrl Return | Run what is selected, or the statement at the cursor |
 | Ctrl Shift Return | Run all statements |
 | Ctrl . | Stop, on the server too |
-| Ctrl Y | Queries you kept, and those you ran |
 | Ctrl T, Ctrl W | New tab, close tab |
 | Ctrl P | Find a table |
 
-`UPDATE` and `DELETE` without a condition, `TRUNCATE` and `DROP` ask first and say how many rows it is about. A tab has a connection of its own, and shows when a transaction is open. Texts are saved while you write. In the history, statements with a password are kept without their texts.
+`UPDATE` and `DELETE` without a condition and `TRUNCATE` ask first and say how many rows it is about. `DROP` asks first too. **Keep** saves a query, and **Library** lists those you kept and those you ran. A tab has a connection of its own, and shows when a transaction is open. Texts are saved while you write. In the history, statements with a password are kept without their texts.
 
 ### SQL files
 
