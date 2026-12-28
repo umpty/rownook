@@ -152,14 +152,7 @@ impl Core {
 
     pub(super) async fn run(&self, run: Run) -> Result<Value> {
         let query = self.query(run.query)?;
-        if query.workspace.connection.read_only {
-            let dialect = query.workspace.dialect();
-            if dialect.engine != Engine::Sqlite
-                && classify::breaks_read_only(dialect, &run.statement)
-            {
-                return Err(Problem::refused("This connection is read only"));
-            }
-        }
+        refuse_in_read_only(&query.workspace, &run.statement)?;
         let mut slot = query.session.lock().await;
         let mut is_new = false;
         if let Some((session, since)) = slot.take() {
@@ -217,16 +210,14 @@ impl Core {
             *hold(&query.schema) = session.current_schema().await.unwrap_or_default();
         }
         let schema = hold(&query.schema).clone();
-        let entry = Entry {
-            at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |time| time.as_secs()),
-            connection: query.workspace.connection.name.clone(),
-            schema: schema.clone(),
-            statement: classify::without_secrets(dialect, &run.statement),
+        let entry = history_entry(
+            dialect,
+            &query.workspace.connection.name,
+            schema.as_deref(),
+            &run.statement,
             milliseconds,
-            problem: result.as_ref().err().map(ToString::to_string),
-        };
+            result.as_ref().err(),
+        );
         // Nothing of a file stays behind.
         let kept = if copy.is_none() {
             self.store.remember(&entry)
@@ -304,5 +295,46 @@ impl Core {
             count,
             outcome,
         }
+    }
+}
+
+fn refuse_in_read_only(workspace: &crate::workspace::Workspace, statement: &str) -> Result<()> {
+    let dialect = workspace.dialect();
+    if workspace.connection.read_only
+        && dialect.engine != Engine::Sqlite
+        && classify::breaks_read_only(dialect, statement)
+    {
+        return Err(Problem::refused("This connection is read only"));
+    }
+    Ok(())
+}
+
+/// What is kept of a statement that ran. When a text was hidden, a problem keeps only its code, because a server
+/// repeats what stood near the mistake.
+fn history_entry(
+    dialect: crate::sql::quote::Dialect,
+    connection: &str,
+    schema: Option<&str>,
+    statement: &str,
+    milliseconds: u64,
+    problem: Option<&Problem>,
+) -> Entry {
+    let kept = classify::without_secrets(dialect, statement);
+    let is_hidden = kept != statement;
+    Entry {
+        at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_secs()),
+        connection: connection.to_owned(),
+        schema: schema.map(str::to_owned),
+        statement: kept,
+        milliseconds,
+        problem: problem.map(|problem| {
+            if is_hidden {
+                problem.without_words()
+            } else {
+                problem.to_string()
+            }
+        }),
     }
 }

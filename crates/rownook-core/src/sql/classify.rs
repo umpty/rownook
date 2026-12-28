@@ -1,7 +1,9 @@
 //! What a statement would do, before it is sent.
 
+use crate::session::Engine;
 use crate::sql::lexer::{Piece, Token, tokens};
 use crate::sql::quote::Dialect;
+use crate::sql::split::split;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -24,6 +26,8 @@ pub enum Danger {
     Delete,
     Truncate,
     Drop,
+    /// What it does cannot be read, and it could change anything.
+    Unsure,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -124,9 +128,112 @@ impl<'a> Code<'a> {
     }
 }
 
+const STARTS: [&str; 8] = [
+    "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "TABLE", "VALUES",
+];
+
+impl Code<'_> {
+    fn word_at(&self, at: usize) -> String {
+        self.pieces.get(at).map_or_else(String::new, |(piece, _)| {
+            self.text[piece.start..piece.end].to_ascii_uppercase()
+        })
+    }
+
+    /// For `EXPLAIN`, `ANALYZE` and `SET STATEMENT ... FOR`: where the statement that they wrap begins, and whether
+    /// it is carried out.
+    fn wrapped(&self, first: &str) -> Option<(usize, bool)> {
+        match first {
+            "EXPLAIN" => {
+                let mut analyses = false;
+                for (at, (piece, depth)) in self.pieces.iter().enumerate().skip(1) {
+                    if piece.is(self.text, "ANALYZE") || piece.is(self.text, "ANALYSE") {
+                        analyses = true;
+                    }
+                    if *depth == 0 && STARTS.iter().any(|word| piece.is(self.text, word)) {
+                        return Some((at, analyses));
+                    }
+                }
+                None
+            }
+            "ANALYZE" | "ANALYSE" => {
+                let mut at = 1;
+                if self.word_at(at) == "FORMAT" {
+                    at += 3;
+                }
+                STARTS
+                    .contains(&self.word_at(at).as_str())
+                    .then_some((at, true))
+            }
+            "SET" if self.word_at(1) == "STATEMENT" => {
+                let at = self.outer("FOR")? + 1;
+                (at < self.pieces.len()).then_some((at, true))
+            }
+            _ => None,
+        }
+    }
+
+    /// What an `EXPLAIN`, `ANALYZE` or `SET STATEMENT ... FOR` comes to: that of the statement inside when it is run.
+    fn through_wrapper(&self, dialect: Dialect) -> Option<Meaning> {
+        let (first, _) = self
+            .pieces
+            .iter()
+            .find(|(piece, _)| !piece.is_symbol(self.text, "("))?;
+        let first_word = self.text[first.start..first.end].to_ascii_uppercase();
+        if !matches!(
+            first_word.as_str(),
+            "EXPLAIN" | "ANALYZE" | "ANALYSE" | "SET"
+        ) {
+            return None;
+        }
+        let at = self
+            .pieces
+            .first()
+            .filter(|(piece, _)| !piece.is_symbol(self.text, "("));
+        match (at.and(self.wrapped(&first_word)), first_word.as_str()) {
+            (Some((_, false)), _) => Some(Meaning {
+                effect: Effect::Read,
+                danger: None,
+                target: None,
+            }),
+            (Some((at, true)), _) => Some(classify(dialect, &self.text[self.pieces[at].0.start..])),
+            (None, "EXPLAIN") if self.has(&["ANALYZE", "ANALYSE"]) => Some(Meaning {
+                effect: Effect::Write,
+                danger: Some(Danger::Unsure),
+                target: None,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The first `DELETE` or `UPDATE` of every bracket in a `WITH` that has a condition on no column.
+    fn hidden_danger(&self, dialect: Dialect) -> Option<Meaning> {
+        for (at, (piece, depth)) in self.pieces.iter().enumerate() {
+            let begins = at > 0 && self.pieces[at - 1].0.is_symbol(self.text, "(");
+            if *depth == 0
+                || !begins
+                || !(piece.is(self.text, "DELETE") || piece.is(self.text, "UPDATE"))
+            {
+                continue;
+            }
+            let end = self.pieces[at..]
+                .iter()
+                .find(|(_, inner)| inner < depth)
+                .map_or(self.text.len(), |(closing, _)| closing.start);
+            let inner = classify(dialect, &self.text[piece.start..end]);
+            if inner.danger.is_some() {
+                return Some(inner);
+            }
+        }
+        None
+    }
+}
+
 /// What one statement would do.
 pub fn classify(dialect: Dialect, statement: &str) -> Meaning {
     let code = Code::new(dialect, statement);
+    if let Some(meaning) = code.through_wrapper(dialect) {
+        return meaning;
+    }
     let first = code
         .pieces
         .iter()
@@ -189,6 +296,13 @@ pub fn classify(dialect: Dialect, statement: &str) -> Meaning {
         danger = Some(Danger::Drop);
         target = code.name(code.after(1, &["TABLE", "IGNORE", "ONLINE", "IF", "EXISTS", "ONLY"]));
     }
+    if danger.is_none()
+        && first == "WITH"
+        && let Some(hidden) = code.hidden_danger(dialect)
+    {
+        danger = hidden.danger;
+        target = hidden.target;
+    }
     Meaning {
         effect,
         danger,
@@ -199,6 +313,9 @@ pub fn classify(dialect: Dialect, statement: &str) -> Meaning {
 /// A statement that a connection for reading may not send: one that could change something, or that gives writing back to the session.
 pub fn breaks_read_only(dialect: Dialect, statement: &str) -> bool {
     if classify(dialect, statement).effect == Effect::Write {
+        return true;
+    }
+    if statement.to_ascii_uppercase().contains("U&\"") {
         return true;
     }
     let code = Code::new(dialect, statement);
@@ -217,10 +334,30 @@ pub fn breaks_read_only(dialect: Dialect, statement: &str) -> bool {
     })
 }
 
+/// A text of a tab without the secrets of its statements, for the file in which unfinished texts are kept. The
+/// dialect of the connection is not known there, so both are tried.
+pub fn draft_without_secrets(text: &str) -> String {
+    let mut text = text.to_owned();
+    for engine in [Engine::MySql, Engine::Postgres] {
+        let dialect = Dialect::new(engine, false);
+        let mut clean = String::with_capacity(text.len());
+        let mut at = 0;
+        for span in split(dialect, &text) {
+            clean.push_str(&text[at..span.start]);
+            clean.push_str(&without_secrets(dialect, &text[span.start..span.end]));
+            at = span.end;
+        }
+        clean.push_str(&text[at..]);
+        text = clean;
+    }
+    text
+}
+
 /// The statement without anything that could be a password, for the history.
 pub fn without_secrets(dialect: Dialect, statement: &str) -> String {
-    const HINTS: [&str; 9] = [
+    const HINTS: [&str; 10] = [
         "IDENTIFIED",
+        "OPTIONS",
         "PASSWORD",
         "MASTER_PASSWORD",
         "SOURCE_PASSWORD",
@@ -230,17 +367,31 @@ pub fn without_secrets(dialect: Dialect, statement: &str) -> String {
         "SECRET",
         "CREDENTIAL",
     ];
+    const OBJECTS: [&str; 6] = ["USER", "ROLE", "GROUP", "SERVER", "SUBSCRIPTION", "LOGIN"];
     let pieces = tokens(dialect, statement);
-    let has_hint = pieces.iter().any(|piece| {
-        let word = statement[piece.start..piece.end].to_ascii_uppercase();
-        match piece.token {
-            Token::Word => HINTS.iter().any(|hint| word.contains(hint)),
-            Token::Text => ["PASSWORD", "PASSWD", "PWD"]
-                .iter()
-                .any(|hint| word.contains(hint)),
-            _ => false,
-        }
-    });
+    let starts: Vec<String> = pieces
+        .iter()
+        .filter(|piece| piece.token == Token::Word)
+        .take(5)
+        .map(|piece| statement[piece.start..piece.end].to_ascii_uppercase())
+        .collect();
+    let about_accounts = matches!(starts.first().map(String::as_str), Some("CREATE" | "ALTER"))
+        && starts[1..]
+            .iter()
+            .any(|word| OBJECTS.contains(&word.as_str()))
+        || starts.first().is_some_and(|word| word == "SET")
+            && starts.get(1).is_some_and(|word| word.starts_with("PASS"));
+    let has_hint = about_accounts
+        || pieces.iter().any(|piece| {
+            let word = statement[piece.start..piece.end].to_ascii_uppercase();
+            match piece.token {
+                Token::Word => HINTS.iter().any(|hint| word.contains(hint)),
+                Token::Text => ["PASSWORD", "PASSWD", "PWD"]
+                    .iter()
+                    .any(|hint| word.contains(hint)),
+                _ => false,
+            }
+        });
     if !has_hint {
         return statement.to_owned();
     }
@@ -258,10 +409,13 @@ pub fn without_secrets(dialect: Dialect, statement: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Engine;
 
     fn of(statement: &str) -> Meaning {
         classify(Dialect::new(Engine::MySql, false), statement)
+    }
+
+    fn of_in(dialect: Dialect, statement: &str) -> Meaning {
+        classify(dialect, statement)
     }
 
     #[test]
@@ -300,6 +454,90 @@ mod tests {
             assert_eq!(meaning.danger, Some(danger), "{statement}");
             assert_eq!(meaning.target.as_deref(), Some(target), "{statement}");
             assert_eq!(meaning.effect, Effect::Write, "{statement}");
+        }
+    }
+
+    #[test]
+    fn looks_past_what_wraps_a_statement() {
+        for engine in [Engine::MySql, Engine::Postgres] {
+            let dialect = Dialect::new(engine, false);
+            for (statement, danger, target) in [
+                (
+                    "EXPLAIN ANALYZE DELETE FROM ea",
+                    Some(Danger::Delete),
+                    Some("ea"),
+                ),
+                (
+                    "explain (analyze, buffers) delete from ea",
+                    Some(Danger::Delete),
+                    Some("ea"),
+                ),
+                (
+                    "EXPLAIN /* c */ ANALYZE /* d */ UPDATE ea SET a = 1",
+                    Some(Danger::Update),
+                    Some("ea"),
+                ),
+                ("ANALYZE DELETE FROM t", Some(Danger::Delete), Some("t")),
+                (
+                    "ANALYZE FORMAT=JSON DELETE FROM t",
+                    Some(Danger::Delete),
+                    Some("t"),
+                ),
+                (
+                    "SET STATEMENT max_statement_time=1 FOR DELETE FROM t",
+                    Some(Danger::Delete),
+                    Some("t"),
+                ),
+                (
+                    "WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x",
+                    Some(Danger::Delete),
+                    Some("t"),
+                ),
+                (
+                    "WITH x AS /* c */ ( /* d */ DELETE FROM t RETURNING *) SELECT 1",
+                    Some(Danger::Delete),
+                    Some("t"),
+                ),
+                (
+                    "WITH a AS (SELECT 1), x AS (UPDATE t SET b = 1 RETURNING *) SELECT 1",
+                    Some(Danger::Update),
+                    Some("t"),
+                ),
+                (
+                    "WITH a AS (WITH b AS (DELETE FROM t RETURNING *) SELECT 1) SELECT 1",
+                    Some(Danger::Delete),
+                    Some("t"),
+                ),
+                ("EXPLAIN ANALYZE", Some(Danger::Unsure), None),
+                ("EXPLAIN DELETE FROM ea", None, None),
+                ("EXPLAIN ANALYZE DELETE FROM ea WHERE id = 1", None, None),
+                (
+                    "WITH x AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT 1",
+                    None,
+                    None,
+                ),
+                (
+                    "WITH x AS (SELECT * FROM t FOR UPDATE) SELECT 1",
+                    None,
+                    None,
+                ),
+            ] {
+                let meaning = of_in(dialect, statement);
+                assert_eq!(meaning.danger, danger, "{statement}");
+                assert_eq!(meaning.target.as_deref(), target, "{statement}");
+            }
+            assert_eq!(
+                of_in(dialect, "EXPLAIN DELETE FROM ea").effect,
+                Effect::Read
+            );
+            assert_eq!(
+                of_in(dialect, "ANALYZE DELETE FROM t").effect,
+                Effect::Write
+            );
+            assert_eq!(
+                of_in(dialect, "SET STATEMENT a=1 FOR DELETE FROM t").effect,
+                Effect::Write
+            );
         }
     }
 
@@ -378,6 +616,8 @@ mod tests {
                 "RESET ALL",
                 "SELECT set_config('default_transaction_read_only', 'off', false)",
                 "SELECT \"set_config\"('x', 'off', false)",
+                "SET U&\"default_transaction_read\\005fonly\" TO off",
+                "set u&\"x\" = 1",
                 "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
             ] {
                 assert!(breaks_read_only(dialect, statement), "{statement}");
@@ -394,6 +634,34 @@ mod tests {
                 "SET NAMES utf8mb4",
             ] {
                 assert!(!breaks_read_only(dialect, statement), "{statement}");
+            }
+        }
+    }
+
+    #[test]
+    fn masks_every_text_of_a_statement_about_accounts() {
+        for engine in [Engine::MySql, Engine::Postgres] {
+            let dialect = Dialect::new(engine, false);
+            for statement in [
+                "ALTER USER root IDENTFED BY 'marker'",
+                "CREATE USER zz IDENTIFIED WITH nope 'marker'",
+                "create role r with logn 'marker'",
+                "CREATE SERVER s FOREIGN DATA WRAPPER x OPTIONS (user 'a', pass 'marker')",
+                "CREATE USER MAPPING FOR a SERVER s OPTIONS (user 'a', pass 'marker')",
+                "ALTER SERVER s OPTIONS (SET pass 'marker')",
+                "CREATE OR REPLACE SERVER s FOREIGN DATA WRAPPER x OPTIONS (pass 'marker')",
+                "CREATE SUBSCRIPTION s CONNECTION 'host=h pw=marker' PUBLICATION p",
+                "SET PASSWRD FOR a = 'marker'",
+                "SELECT 1 FROM x OPTIONS (pass 'marker')",
+            ] {
+                let clean = without_secrets(dialect, statement);
+                assert!(!clean.contains("marker"), "{statement}");
+            }
+            for statement in [
+                "SELECT 'marker'",
+                "CREATE TABLE a (b TEXT DEFAULT 'marker')",
+            ] {
+                assert_eq!(without_secrets(dialect, statement), statement);
             }
         }
     }

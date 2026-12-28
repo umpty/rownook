@@ -223,10 +223,30 @@ async fn runs_statements_and_remembers_them() {
         "{ran}"
     );
     desk.run(&query, "SELECT 'marker' AS password").await;
+    let ran = desk
+        .run(&query, "SELECT 'x' AS password, no_such_name")
+        .await;
+    assert!(
+        ran["problem"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("no_such_name")
+    );
     let history = desk.call("history", json!({})).await.unwrap().to_string();
     assert!(
         history.contains("SELECT nope") && !history.contains("marker"),
         "{history}"
+    );
+    let masked = desk.call("history", json!({})).await.unwrap();
+    let masked = masked
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["statement"].as_str().unwrap().contains("no_such_name"))
+        .unwrap();
+    assert_eq!(
+        masked["problem"], "Error 1",
+        "only the code of a problem is kept when a text was hidden"
     );
     desk.call("close-query", json!({ "query": query, "text": "" }))
         .await
@@ -597,4 +617,26 @@ async fn at_the_end_no_copy_of_a_file_is_left() {
     assert_eq!(count(), 5);
     desk.core.close();
     assert_eq!(count(), 0);
+}
+
+#[tokio::test]
+async fn a_draft_keeps_no_password() {
+    let desk = Desk::new("CREATE TABLE a (id INTEGER PRIMARY KEY)").await;
+    let text = "SELECT 'keep';\nALTER USER a IDENTFED BY 'marker';\nCREATE SERVER s OPTIONS (pass 'marker');\nSELECT 'keep too'";
+    desk.core
+        .call("drafts", json!({ "id": "a1", "texts": [text] }))
+        .await
+        .unwrap();
+    let back = desk
+        .core
+        .call("drafts", json!({ "id": "a1" }))
+        .await
+        .unwrap()
+        .to_string();
+    assert!(!back.contains("marker"), "{back}");
+    assert!(
+        back.contains("'keep'") && back.contains("'keep too'"),
+        "{back}"
+    );
+    assert!(!holds(desk.directory.path(), "marker"));
 }
