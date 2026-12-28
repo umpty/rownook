@@ -1222,3 +1222,36 @@ proptest::proptest! {
         }
     }
 }
+
+#[test]
+fn knows_which_server_a_file_is_for() {
+    for (name, text) in DUMPS {
+        let (_directory, dump) = read("x.sql", text).expect("a dump");
+        let wanted = match name {
+            "mariadb-dump" => Engine::MariaDb,
+            "sqlite3" => Engine::Sqlite,
+            name if name.starts_with("pg_dump") => Engine::Postgres,
+            _ => Engine::MySql,
+        };
+        assert_eq!(dump.engine, wanted, "{name}");
+    }
+    for (text, wanted) in [
+        ("CREATE TABLE a (b int);", Engine::MySql),
+        (
+            "CREATE TABLE a (b serial, c text DEFAULT 'x'::text);",
+            Engine::Postgres,
+        ),
+        (
+            "CREATE TABLE [a] (b INTEGER PRIMARY KEY AUTOINCREMENT);",
+            Engine::Sqlite,
+        ),
+        ("-- for postgres\nCREATE TABLE a (b int);", Engine::Postgres),
+        (
+            "CREATE TABLE `a` (b int); INSERT INTO `a` VALUES ('sqlite::postgres');",
+            Engine::MySql,
+        ),
+    ] {
+        let (_directory, dump) = read("x.sql", text.as_bytes()).expect("a dump");
+        assert_eq!(dump.engine, wanted, "{text}");
+    }
+}

@@ -69,35 +69,73 @@ pub(super) struct Script<R> {
     delimiter: Vec<u8>,
 }
 
-/// What the first lines say about the program that wrote the file.
+/// Words that one kind of server has and the others do not, and how much they say.
+const SIGNS: [(Engine, &[(&str, u32)]); 3] = [
+    (
+        Engine::MySql,
+        &[
+            ("engine=", 8),
+            ("auto_increment", 8),
+            ("/*!", 8),
+            ("unlock tables", 8),
+            ("sql_mode", 6),
+            ("set names", 5),
+            ("`", 5),
+        ],
+    ),
+    (
+        Engine::Postgres,
+        &[
+            ("\ncopy ", 8),
+            ("set client_encoding", 8),
+            ("language plpgsql", 8),
+            ("\n\\restrict ", 8),
+            ("\n\\c ", 6),
+            ("search_path", 6),
+            ("pg_catalog.", 6),
+            ("character varying", 5),
+            ("timestamp with", 5),
+            ("bytea", 5),
+            (" serial", 4),
+            ("::", 1),
+        ],
+    ),
+    (
+        Engine::Sqlite,
+        &[
+            ("pragma foreign_keys", 8),
+            ("sqlite_sequence", 8),
+            ("autoincrement", 8),
+            ("without rowid", 6),
+            ("create table [", 5),
+            ("begin transaction;", 3),
+        ],
+    ),
+];
+
+/// Which server a file is for. Most programs write their name into the first lines.
 pub(super) fn engine_of(start: &[u8]) -> Engine {
     let text = String::from_utf8_lossy(&start[..start.len().min(1 << 16)]).to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
-    if has(&[
-        "-- postgresql database",
-        "pg_catalog.",
-        "\ncopy ",
-        "-- rownook, postgresql",
-        "\\restrict ",
-    ]) {
-        Engine::Postgres
-    } else if has(&[
-        "-- mariadb dump",
-        "enable the sandbox mode",
-        "-mariadb",
-        "-- rownook, mariadb",
-    ]) {
-        Engine::MariaDb
-    } else if has(&[
-        "pragma foreign_keys",
-        "begin transaction;",
-        "sqlite_sequence",
-        "-- rownook, sqlite",
-    ]) {
-        Engine::Sqlite
-    } else {
-        Engine::MySql
+    let first: String = text.chars().take(1000).collect();
+    let mut best = (Engine::MySql, 0);
+    for (engine, signs) in SIGNS {
+        let name = match engine {
+            Engine::Postgres => "postgres",
+            Engine::Sqlite => "sqlite",
+            _ => "mysql",
+        };
+        let named = if first.contains(name) { 6 } else { 0 };
+        let found = signs.iter().filter(|(sign, _)| text.contains(sign));
+        let score = named + found.map(|(_, weight)| weight).sum::<u32>();
+        if score > best.1 {
+            best = (engine, score);
+        }
     }
+    let is_mariadb = first.contains("mariadb") || first.contains("enable the sandbox mode");
+    if best.0 == Engine::MySql && is_mariadb {
+        return Engine::MariaDb;
+    }
+    best.0
 }
 
 /// The schema that names without one belong to, as far as the first lines say it.

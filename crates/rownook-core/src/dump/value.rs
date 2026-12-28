@@ -262,6 +262,8 @@ impl Writing {
                 }
                 Some(self.text(text, kind))
             }
+            // The national character set, which is Unicode in all of them.
+            b'n' | b'N' => self.quoted(kind, width, &token[1..]),
             b'x' | b'X' if kind == Kind::Bit => {
                 Some(Stored::Text(bits(&unhex(inner(2)?)?, width).into_bytes()))
             }
@@ -518,6 +520,7 @@ mod tests {
                 Stored::Bytes(vec![b'a', 0]),
             ),
             (MYSQL, Kind::Text, "0x61", text("a")),
+            (MYSQL, Kind::Text, "N'a'", text("a")),
             (MYSQL, Kind::Bit, "b'101'", text("0101")),
             (MYSQL, Kind::Bit, "_binary '\x05'", text("0101")),
             (MYSQL, Kind::Date, "'0000-00-00'", text("0000-00-00")),
