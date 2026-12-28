@@ -35,6 +35,8 @@ struct Windows {
     /// What each window still has to be told.
     mail: Mutex<HashMap<String, (UnboundedSender<Value>, Receiver)>>,
     clipboard: Mutex<Option<arboard::Clipboard>>,
+    /// What each window works with, to close it when the window is gone without a word.
+    used: Mutex<HashMap<String, HashSet<u64>>>,
 }
 
 impl Windows {
@@ -54,6 +56,19 @@ impl Windows {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(label)
+    }
+
+    fn uses(&self, label: &str, workspace: u64) {
+        let mut all = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        all.entry(label.to_owned()).or_default().insert(workspace);
+    }
+
+    /// Forgets a window, and tells what it worked with.
+    fn forget(&self, label: &str) -> HashSet<u64> {
+        let mut mail = self.mail.lock().unwrap_or_else(PoisonError::into_inner);
+        mail.remove(label);
+        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        used.remove(label).unwrap_or_default()
     }
 
     fn mail(&self, label: &str) -> (UnboundedSender<Value>, Receiver) {
@@ -136,10 +151,14 @@ async fn call(
             }
             Err(error) => refuse(&error),
         },
-        _ => core
-            .call(&name, input)
-            .await
-            .map_err(|problem| failure(&problem)),
+        _ => {
+            if let Some(workspace) = input["workspace"].as_u64() {
+                windows.uses(window.label(), workspace);
+            }
+            core.call(&name, input)
+                .await
+                .map_err(|problem| failure(&problem))
+        }
     }
 }
 
@@ -339,6 +358,18 @@ fn run() -> Result<(), Box<dyn Error>> {
             let windows = window.state::<Windows>();
             if let WindowEvent::DragDrop(event) = event {
                 drop_files(window, event);
+            }
+            if matches!(event, WindowEvent::Destroyed) {
+                let core = Arc::clone(&window.state::<Arc<Core>>());
+                for workspace in windows.forget(window.label()) {
+                    let core = Arc::clone(&core);
+                    tauri::async_runtime::spawn(async move {
+                        // Most of them were closed before.
+                        let _ = core
+                            .call("disconnect", json!({ "workspace": workspace }))
+                            .await;
+                    });
+                }
             }
             if let WindowEvent::CloseRequested { api, .. } = event
                 && windows.has_to_ask(window.label())

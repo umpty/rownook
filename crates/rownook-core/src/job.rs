@@ -61,8 +61,13 @@ impl Job {
         *hold(&self.session) = Some(session);
     }
 
-    pub async fn stop(&self) {
+    /// Lets the work end at its next step.
+    pub fn cancel(&self) {
         self.is_stopped.store(true, Ordering::SeqCst);
+    }
+
+    pub async fn stop(&self) {
+        self.cancel();
         let session = hold(&self.session).clone();
         if let Some(session) = session {
             session.stop().await;

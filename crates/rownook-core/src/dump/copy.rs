@@ -172,6 +172,11 @@ impl Dump {
         names
     }
 
+    /// The directory with the copy.
+    pub(crate) fn copy(&self) -> PathBuf {
+        self.directory.path().to_owned()
+    }
+
     pub fn remarks(&self) -> Vec<String> {
         hold(&self.content).remarks.clone()
     }
