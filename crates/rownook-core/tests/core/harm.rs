@@ -83,7 +83,8 @@ impl Peek {
         let ran = self.run(statement).await;
         assert!(
             ran["problem"].is_null() && ran["error"].is_null(),
-            "{statement}: {ran}"
+            "{}",
+            ran["problem"]["text"]
         );
     }
 
