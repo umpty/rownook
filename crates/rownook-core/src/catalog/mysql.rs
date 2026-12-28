@@ -1,16 +1,6 @@
-use super::{Entry, Key, Relation, Table, TableColumn, TableKind, Trigger, missing};
+use super::{Entry, Key, Relation, Table, TableColumn, TableKind, Trigger, missing, number, text};
 use crate::session::{Result, Session};
 use crate::value::Kind;
-
-type Row = Vec<Option<String>>;
-
-fn text(row: &mut Row, at: usize) -> String {
-    row.get_mut(at).and_then(Option::take).unwrap_or_default()
-}
-
-fn number(row: &Row, at: usize) -> Option<u64> {
-    row.get(at)?.as_deref()?.parse().ok()
-}
 
 pub(super) async fn schemas(session: &Session) -> Result<Vec<String>> {
     let rows = session

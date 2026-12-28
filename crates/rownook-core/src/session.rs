@@ -207,6 +207,17 @@ impl ResultSet {
     }
 }
 
+/// Reads to the end of an answer of which only the effect of the last statement matters.
+pub(crate) async fn last_outcome(mut events: mpsc::Receiver<Event>) -> Outcome {
+    let mut last = Outcome::default();
+    while let Some(event) = events.recv().await {
+        if let Event::Done(outcome) = event {
+            last = outcome;
+        }
+    }
+    last
+}
+
 /// Events that fit between the connection and whoever reads them. A slow reader slows the server down.
 const WAITING_EVENTS: usize = 4;
 

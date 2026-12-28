@@ -1,8 +1,9 @@
 import { copyRows, type Format } from './clipboard.ts';
-import { call, nothing } from './core.ts';
+import { call, nothing, words } from './core.ts';
 import { ask, menu, tell } from './dialog.ts';
 import { button, el, fill, keys, pause } from './dom.ts';
 import { Editor, type Names } from './editor.ts';
+import { exportRows } from './export.ts';
 import { choose, field, text } from './fields.ts';
 import { Grid } from './grid.ts';
 import { openLibrary } from './library.ts';
@@ -18,7 +19,6 @@ import {
 import { rows } from './review.ts';
 import { readCells } from './rows.ts';
 import { z } from './shape.ts';
-import { exportRows } from './transfer.ts';
 import { openValue } from './value.ts';
 
 type Where = {
@@ -47,10 +47,6 @@ const repeat = 200;
 
 function duration(milliseconds: number): string {
   return milliseconds < 1000 ? `${milliseconds} ms` : `${(milliseconds / 1000).toFixed(1)} s`;
-}
-
-function words(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** A text with statements, and what came back. */

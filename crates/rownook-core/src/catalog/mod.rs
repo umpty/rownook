@@ -9,6 +9,17 @@ use crate::sql::quote::Dialect;
 use crate::value::Kind;
 use serde::Serialize;
 
+/// One row of an answer to a question about the catalogue.
+type Row = Vec<Option<String>>;
+
+fn text(row: &mut Row, at: usize) -> String {
+    row.get_mut(at).and_then(Option::take).unwrap_or_default()
+}
+
+fn number(row: &Row, at: usize) -> Option<u64> {
+    row.get(at)?.as_deref()?.parse().ok()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TableKind {
@@ -46,6 +57,15 @@ pub struct TableColumn {
     pub choices: Vec<String>,
     pub collation: Option<String>,
     pub comment: String,
+}
+
+impl TableColumn {
+    /// How many digits a `BIT` has, or how many characters fit elsewhere. Zero when nobody knows.
+    pub fn width(&self) -> usize {
+        self.length
+            .and_then(|length| usize::try_from(length).ok())
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

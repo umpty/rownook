@@ -194,12 +194,8 @@ impl Browser {
                 }
                 (None, Some(row)) => {
                     let (tag, cell) = self.cell(row, *place)?;
-                    let width = column
-                        .length
-                        .and_then(|length| usize::try_from(length).ok());
-                    dialect
-                        .cell(column.kind, width.unwrap_or(0), tag, Some(cell?))
-                        .ok()?
+                    let width = column.width();
+                    dialect.cell(column.kind, width, tag, Some(cell?)).ok()?
                 }
                 _ if column.counts => counted?.to_string(),
                 _ => return None,
@@ -339,10 +335,8 @@ impl Browser {
                 let Some((tag, Some(cell))) = self.cell(row, *place) else {
                     continue;
                 };
-                let width = column
-                    .length
-                    .and_then(|length| usize::try_from(length).ok());
-                let value = dialect.cell(column.kind, width.unwrap_or(0), tag, Some(cell))?;
+                let width = column.width();
+                let value = dialect.cell(column.kind, width, tag, Some(cell))?;
                 parts.push(format!("{} = {value}", dialect.name(name)));
             }
             if parts.len() == places.len() {

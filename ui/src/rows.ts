@@ -1,9 +1,10 @@
 import { type Cell, isRows } from './cell.ts';
 import { copy, copyRows, type Format } from './clipboard.ts';
-import { call, nothing, Trouble } from './core.ts';
+import { call, nothing, Trouble, words } from './core.ts';
 import { type Choice, menu, tell } from './dialog.ts';
 import { button, command, el, fill, keys, pause } from './dom.ts';
 import { Journal, preview } from './edits.ts';
+import { exportRows } from './export.ts';
 import { Filters } from './filters.ts';
 import { Grid, type Place } from './grid.ts';
 import {
@@ -22,7 +23,6 @@ import {
 } from './model.ts';
 import { review, rows as rowsText } from './review.ts';
 import { z } from './shape.ts';
-import { exportRows } from './transfer.ts';
 import { openValue, readWhole } from './value.ts';
 
 const locks = {
@@ -54,10 +54,6 @@ export async function readCells(
     throw new Error('The rows have an unknown form');
   }
   return answer;
-}
-
-function words(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The rows of one table: looking, filtering, sorting and changing. */
