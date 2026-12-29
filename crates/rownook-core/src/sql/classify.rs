@@ -888,10 +888,7 @@ mod tests {
             dialect,
             "ALTER USER 'm1'@'%' IDENTIFIED BY 'x' REPLACE 'marker'",
         );
-        assert!(
-            clean.starts_with("ALTER USER 'm1'@'%' IDENTIFIED BY"),
-            "{clean}"
-        );
+        assert!(clean.starts_with("ALTER USER 'm1'@'%' IDENTIFIED BY"));
     }
 
     #[test]

@@ -129,6 +129,9 @@ test('keeping a query under a name that exists asks before it replaces', async (
     await page.keyboard.press('Enter');
   };
   await keep("SELECT 'first';");
+  await page.getByRole('button', { name: 'Library' }).click();
+  await expect(page.locator('.library-item')).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await keep("SELECT 'second';");
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading')).toHaveText('Replace report?');
