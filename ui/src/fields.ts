@@ -1,4 +1,5 @@
 import { el } from './dom.ts';
+import { typed } from './typing.ts';
 
 let next = 0;
 
@@ -34,7 +35,12 @@ export function text(value: string, options: TextOptions = {}): HTMLInputElement
       autocorrect: 'off',
       spellcheck: 'false',
     },
-    on: { input: () => options.change?.(input.value) },
+    on: {
+      input: () => {
+        options.change?.(input.value);
+        typed();
+      },
+    },
   });
   input.value = value;
   return input;

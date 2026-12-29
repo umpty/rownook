@@ -58,7 +58,8 @@ class Session {
       }
       await sleep(50);
     }
-    const script = "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object CommandLine";
+    const script =
+      'Get-CimInstance Win32_Process -Filter "Name=\'msedgewebview2.exe\'" | ForEach-Object CommandLine';
     console.log(execFileSync('powershell', ['-Command', script], { encoding: 'utf8' }));
     throw new Error('the web view does not listen');
   }
@@ -86,7 +87,9 @@ class Session {
 
   async element(using, value) {
     for (let turn = 0; turn < 200; turn += 1) {
-      const found = await ask('POST', `${this.path}/element`, { using, value }).catch(() => undefined);
+      const found = await ask('POST', `${this.path}/element`, { using, value }).catch(
+        () => undefined,
+      );
       if (found) {
         return `${this.path}/element/${Object.values(found)[0]}`;
       }
@@ -150,7 +153,10 @@ class Session {
       const ended = new Promise((done) => this.child.once('exit', done));
       // Without force, so that the window closes as if somebody had closed it.
       execFileSync('taskkill', ['/PID', String(this.child.pid)]);
-      await Promise.race([ended, sleep(10000).then(() => Promise.reject(new Error('the program does not end')))]);
+      await Promise.race([
+        ended,
+        sleep(10000).then(() => Promise.reject(new Error('the program does not end'))),
+      ]);
     }
     await sleep(1000);
   }
@@ -161,7 +167,9 @@ function memory() {
   if (isWindows) {
     const script =
       '(Get-Process rownook,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB';
-    return Math.round(Number(execFileSync('powershell', ['-Command', script], { encoding: 'utf8' })));
+    return Math.round(
+      Number(execFileSync('powershell', ['-Command', script], { encoding: 'utf8' })),
+    );
   }
   const list = execFileSync('ps', ['-eo', 'comm=,pid='], { encoding: 'utf8' }).split('\n');
   const mine = list.filter((line) => /^(rownook|WebKitWebPr|WebKitNetworkPr)/.test(line));
@@ -229,7 +237,11 @@ async function use() {
   check('starts', true, `${results.start} ms, with the driver`);
   await session.picture('connections');
   const address = await session.run('return location.href');
-  check('shows only itself', /^(tauri:\/\/localhost|http:\/\/tauri\.localhost)/.test(address), address);
+  check(
+    'shows only itself',
+    /^(tauri:\/\/localhost|http:\/\/tauri\.localhost)/.test(address),
+    address,
+  );
   results.memoryAtStart = memory();
 
   const refused = await session.wait(`
@@ -280,7 +292,9 @@ async function use() {
   await session.button('Connect');
   await session.button('many');
   let from = performance.now();
-  await session.until(`return (() => { ${seen} })()?.[1] === 'Name 1'`.replace('arguments[0]', '0'));
+  await session.until(
+    `return (() => { ${seen} })()?.[1] === 'Name 1'`.replace('arguments[0]', '0'),
+  );
   results.open = Math.round(performance.now() - from);
   await session.picture('rows');
   const slow = await session.wait(scroll, 24);
@@ -292,7 +306,9 @@ async function use() {
 
   from = performance.now();
   await session.button('Last');
-  await session.until(`return (() => { ${seen} })()?.[1] === 'Name 1000000'`.replace('arguments[0]', '-1'));
+  await session.until(
+    `return (() => { ${seen} })()?.[1] === 'Name 1000000'`.replace('arguments[0]', '-1'),
+  );
   results.last = Math.round(performance.now() - from);
   check('goes to the last of a million rows', results.last < 3000, `${results.last} ms`);
 
@@ -311,12 +327,18 @@ async function use() {
   `);
   from = performance.now();
   await session.button('Run');
-  await session.until('return [...document.querySelectorAll(".result-notes")].some((one) => one.offsetParent)');
+  await session.until(
+    'return [...document.querySelectorAll(".result-notes")].some((one) => one.offsetParent)',
+  );
   results.million = Math.round(performance.now() - from);
   await sleep(1000);
   const all = await session.wait(scroll, 24000);
   results.memoryWithMillion = memory();
-  check('holds a million rows', all.top > 1e6, JSON.stringify({ time: results.million, all, memory: results.memoryWithMillion }));
+  check(
+    'holds a million rows',
+    all.top > 1e6,
+    JSON.stringify({ time: results.million, all, memory: results.memoryWithMillion }),
+  );
   check('stays small', results.memoryWithMillion < 1200, `${results.memoryWithMillion} MB`);
   await session.picture('million');
   await session.close();
@@ -330,14 +352,21 @@ async function use() {
   await again.type('Port', String(other.address().port));
   await again.type('Password', secret);
   await again.button('Save');
-  await again.until('return [...document.querySelectorAll(".side-item")].some((one) => one.textContent === "far")');
+  await again.until(
+    'return [...document.querySelectorAll(".side-item")].some((one) => one.textContent === "far")',
+  );
   await sleep(500);
   const trouble = await again.run('return document.querySelector("dialog")?.textContent');
   check('has a place for passwords', trouble === null, trouble);
   await again.close();
   const places = isWindows
-    ? [join(process.env.APPDATA, 'io.github.umpty.rownook'), join(process.env.LOCALAPPDATA, 'io.github.umpty.rownook')]
-    : ['.local/share', '.config', '.cache'].map((name) => join(homedir(), name, 'io.github.umpty.rownook'));
+    ? [
+        join(process.env.APPDATA, 'io.github.umpty.rownook'),
+        join(process.env.LOCALAPPDATA, 'io.github.umpty.rownook'),
+      ]
+    : ['.local/share', '.config', '.cache'].map((name) =>
+        join(homedir(), name, 'io.github.umpty.rownook'),
+      );
   const found = places.flatMap((place) => {
     try {
       return holding(place, secret);
@@ -351,7 +380,11 @@ async function use() {
   await third.click('xpath', '//button[.="far"]');
   await third.button('Connect');
   const said = await third.until('return document.querySelector("dialog")?.textContent');
-  check('finds the password again', heard.length === 1 && heard[0] === secret, `${heard.length} asked for, ${said}`);
+  check(
+    'finds the password again',
+    heard.length === 1 && heard[0] === secret,
+    `${heard.length} asked for, ${said}`,
+  );
   other.close();
   await third.picture('refused');
   await third.close();

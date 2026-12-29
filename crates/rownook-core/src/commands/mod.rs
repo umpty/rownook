@@ -316,6 +316,9 @@ impl Core {
             "stop-job" => self.stop_job(&parse(arguments)?).await,
             "history" => answer(self.store.history()?),
             "clear-history" => answer(self.store.clear_history()?),
+            "history-cleaning" => answer(self.store.cleaning()?),
+            "undo-history-cleaning" => answer(self.store.undo_cleaning()?),
+            "remove-history-copy" => answer(self.store.remove_copy()?),
             "favourites" => answer(self.store.favourites()?),
             "save-favourites" => {
                 let all: Favourites = parse(arguments)?;

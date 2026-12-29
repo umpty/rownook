@@ -306,6 +306,8 @@ export const historyEntries = z.array(
   }),
 );
 
+export const cleaning = z.object({ changed: z.number(), unreadable: z.number() }).nullable();
+
 export const chosenFile = z.object({ file: z.string(), name: z.string() }).nullable();
 export type ChosenFile = NonNullable<z.infer<typeof chosenFile>>;
 

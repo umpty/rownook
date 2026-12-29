@@ -11,6 +11,7 @@ import { QueryView } from './query.ts';
 import { RowsView } from './rows.ts';
 import { z } from './shape.ts';
 import { StructureView } from './structure.ts';
+import { hasTyped, onTyping } from './typing.ts';
 import type { Place } from './work.ts';
 
 const engines = {
@@ -26,6 +27,8 @@ type Tab = {
   readonly element: HTMLElement;
   readonly rows?: RowsView;
   readonly query?: QueryView;
+  /** How to bring the tab back after it was closed. */
+  readonly reopen?: () => void;
   readonly focus: () => void;
   readonly close: () => Promise<void>;
 };
@@ -82,7 +85,7 @@ export class Workspace {
   #isUnsaved = false;
   #isClosing = false;
   /** The texts of query tabs that were closed, the last one on top. */
-  readonly #closed: string[] = [];
+  readonly #closed: (() => void)[] = [];
   /** Something was typed that is not written yet. */
   #isTyped = false;
   /** Changes of a file that are not in any file yet. */
@@ -92,6 +95,7 @@ export class Workspace {
   constructor(opened: Opened, left: () => void) {
     this.#opened = opened;
     this.#left = left;
+    onTyping(() => this.#tell());
     const { connection, server, schemas, schema } = opened;
     const system = ['information_schema', 'pg_catalog', 'mysql', 'performance_schema', 'sys'];
     this.#schema = schema ?? schemas.find((name) => !system.includes(name)) ?? schemas[0] ?? '';
@@ -492,6 +496,7 @@ export class Workspace {
       name,
       element,
       rows,
+      reopen: () => this.openTable(schema, name, filters),
       focus: () => rows.grid.focus(),
       close: () => rows.close(),
     });
@@ -615,7 +620,7 @@ export class Workspace {
   }
 
   #tell(): void {
-    const isUnsaved = this.#isAhead || this.#isTyped || this.#open.some(loses);
+    const isUnsaved = this.#isAhead || this.#isTyped || hasTyped() || this.#open.some(loses);
     if (isUnsaved !== this.#isUnsaved) {
       this.#isUnsaved = isUnsaved;
       void call('unsaved', { unsaved: isUnsaved }, nothing);
@@ -649,7 +654,8 @@ export class Workspace {
 
   async #mayClose(tabs: readonly Tab[], isAhead = false): Promise<boolean> {
     const lost = tabs.filter(loses);
-    if (lost.length === 0 && !isAhead) {
+    const isTyping = hasTyped();
+    if (lost.length === 0 && !isAhead && !isTyping) {
       return true;
     }
     const answer = await ask({
@@ -661,6 +667,7 @@ export class Workspace {
         isAhead
           ? el('p', {}, `${titleOf(this.#opened.connection)}: changes that are in no file`)
           : undefined,
+        isTyping ? el('p', {}, 'A value that is being typed') : undefined,
       ],
       action: 'Discard',
       kind: 'danger',
@@ -670,10 +677,7 @@ export class Workspace {
   }
 
   #reopen(): void {
-    const text = this.#closed.pop();
-    if (text !== undefined) {
-      this.openQuery(text);
-    }
+    this.#closed.pop()?.();
   }
 
   async #close(tab: Tab): Promise<void> {
@@ -684,9 +688,11 @@ export class Workspace {
 
   async #remove(tab: Tab): Promise<void> {
     const at = this.#open.indexOf(tab);
-    const typed = tab.query?.editor.text ?? '';
-    if (typed.trim() !== '') {
-      this.#closed.push(typed);
+    const text = tab.query?.editor.text ?? '';
+    if (tab.reopen) {
+      this.#closed.push(tab.reopen);
+    } else if (text.trim() !== '') {
+      this.#closed.push(() => this.openQuery(text));
     }
     this.#open = this.#open.filter((one) => one !== tab);
     tab.element.remove();

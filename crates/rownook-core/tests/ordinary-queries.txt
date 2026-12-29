@@ -1,0 +1,253 @@
+SELECT password FROM users WHERE id = 5
+SELECT secret FROM users WHERE id = 5
+SELECT identified_by FROM users WHERE id = 5
+SELECT user_id FROM users WHERE id = 5
+SELECT password FROM user WHERE id = 5
+SELECT secret FROM user WHERE id = 5
+SELECT identified_by FROM user WHERE id = 5
+SELECT user_id FROM user WHERE id = 5
+SELECT password FROM passwords WHERE id = 5
+SELECT secret FROM passwords WHERE id = 5
+SELECT identified_by FROM passwords WHERE id = 5
+SELECT user_id FROM passwords WHERE id = 5
+SELECT password FROM accounts WHERE id = 5
+SELECT secret FROM accounts WHERE id = 5
+SELECT identified_by FROM accounts WHERE id = 5
+SELECT user_id FROM accounts WHERE id = 5
+SELECT password FROM identified_people WHERE id = 5
+SELECT secret FROM identified_people WHERE id = 5
+SELECT identified_by FROM identified_people WHERE id = 5
+SELECT user_id FROM identified_people WHERE id = 5
+SELECT password FROM secrets WHERE id = 5
+SELECT secret FROM secrets WHERE id = 5
+SELECT identified_by FROM secrets WHERE id = 5
+SELECT user_id FROM secrets WHERE id = 5
+SELECT password FROM wp_options WHERE id = 5
+SELECT secret FROM wp_options WHERE id = 5
+SELECT identified_by FROM wp_options WHERE id = 5
+SELECT user_id FROM wp_options WHERE id = 5
+SELECT password FROM logins WHERE id = 5
+SELECT secret FROM logins WHERE id = 5
+SELECT identified_by FROM logins WHERE id = 5
+SELECT user_id FROM logins WHERE id = 5
+SELECT password FROM admin_user WHERE id = 5
+SELECT secret FROM admin_user WHERE id = 5
+SELECT identified_by FROM admin_user WHERE id = 5
+SELECT user_id FROM admin_user WHERE id = 5
+SELECT password FROM user_roles WHERE id = 5
+SELECT secret FROM user_roles WHERE id = 5
+SELECT identified_by FROM user_roles WHERE id = 5
+SELECT user_id FROM user_roles WHERE id = 5
+SELECT * FROM users WHERE name LIKE '%password%'
+SELECT * FROM users WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE users SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO users (name, note) VALUES ('identified', 'by the user')
+DELETE FROM users WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE users ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_users ON users (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM users WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM users u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM users
+SELECT * FROM users WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_users AS SELECT id, name FROM users WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM users -- password = 'y'
+SELECT crypt(p, password) FROM users
+SELECT password = crypt('a', password) AS ok FROM users WHERE username = 'carol'
+SELECT * FROM users WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on users')
+SELECT * FROM user WHERE name LIKE '%password%'
+SELECT * FROM user WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE user SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO user (name, note) VALUES ('identified', 'by the user')
+DELETE FROM user WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE user ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_user ON user (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM user WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM user u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM user
+SELECT * FROM user WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_user AS SELECT id, name FROM user WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM user -- password = 'y'
+SELECT crypt(p, password) FROM user
+SELECT password = crypt('a', password) AS ok FROM user WHERE username = 'carol'
+SELECT * FROM user WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on user')
+SELECT * FROM passwords WHERE name LIKE '%password%'
+SELECT * FROM passwords WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE passwords SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO passwords (name, note) VALUES ('identified', 'by the user')
+DELETE FROM passwords WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE passwords ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_passwords ON passwords (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM passwords WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM passwords u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM passwords
+SELECT * FROM passwords WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_passwords AS SELECT id, name FROM passwords WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM passwords -- password = 'y'
+SELECT crypt(p, password) FROM passwords
+SELECT password = crypt('a', password) AS ok FROM passwords WHERE username = 'carol'
+SELECT * FROM passwords WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on passwords')
+SELECT * FROM accounts WHERE name LIKE '%password%'
+SELECT * FROM accounts WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE accounts SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO accounts (name, note) VALUES ('identified', 'by the user')
+DELETE FROM accounts WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE accounts ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_accounts ON accounts (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM accounts WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM accounts u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM accounts
+SELECT * FROM accounts WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_accounts AS SELECT id, name FROM accounts WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM accounts -- password = 'y'
+SELECT crypt(p, password) FROM accounts
+SELECT password = crypt('a', password) AS ok FROM accounts WHERE username = 'carol'
+SELECT * FROM accounts WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on accounts')
+SELECT * FROM identified_people WHERE name LIKE '%password%'
+SELECT * FROM identified_people WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE identified_people SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO identified_people (name, note) VALUES ('identified', 'by the user')
+DELETE FROM identified_people WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE identified_people ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_identified_people ON identified_people (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM identified_people WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM identified_people u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM identified_people
+SELECT * FROM identified_people WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_identified_people AS SELECT id, name FROM identified_people WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM identified_people -- password = 'y'
+SELECT crypt(p, password) FROM identified_people
+SELECT password = crypt('a', password) AS ok FROM identified_people WHERE username = 'carol'
+SELECT * FROM identified_people WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on identified_people')
+SELECT * FROM secrets WHERE name LIKE '%password%'
+SELECT * FROM secrets WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE secrets SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO secrets (name, note) VALUES ('identified', 'by the user')
+DELETE FROM secrets WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE secrets ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_secrets ON secrets (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM secrets WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM secrets u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM secrets
+SELECT * FROM secrets WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_secrets AS SELECT id, name FROM secrets WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM secrets -- password = 'y'
+SELECT crypt(p, password) FROM secrets
+SELECT password = crypt('a', password) AS ok FROM secrets WHERE username = 'carol'
+SELECT * FROM secrets WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on secrets')
+SELECT * FROM wp_options WHERE name LIKE '%password%'
+SELECT * FROM wp_options WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE wp_options SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO wp_options (name, note) VALUES ('identified', 'by the user')
+DELETE FROM wp_options WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE wp_options ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_wp_options ON wp_options (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM wp_options WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM wp_options u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM wp_options
+SELECT * FROM wp_options WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_wp_options AS SELECT id, name FROM wp_options WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM wp_options -- password = 'y'
+SELECT crypt(p, password) FROM wp_options
+SELECT password = crypt('a', password) AS ok FROM wp_options WHERE username = 'carol'
+SELECT * FROM wp_options WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on wp_options')
+SELECT * FROM logins WHERE name LIKE '%password%'
+SELECT * FROM logins WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE logins SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO logins (name, note) VALUES ('identified', 'by the user')
+DELETE FROM logins WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE logins ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_logins ON logins (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM logins WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM logins u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM logins
+SELECT * FROM logins WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_logins AS SELECT id, name FROM logins WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM logins -- password = 'y'
+SELECT crypt(p, password) FROM logins
+SELECT password = crypt('a', password) AS ok FROM logins WHERE username = 'carol'
+SELECT * FROM logins WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on logins')
+SELECT * FROM admin_user WHERE name LIKE '%password%'
+SELECT * FROM admin_user WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE admin_user SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO admin_user (name, note) VALUES ('identified', 'by the user')
+DELETE FROM admin_user WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE admin_user ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_admin_user ON admin_user (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM admin_user WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM admin_user u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM admin_user
+SELECT * FROM admin_user WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_admin_user AS SELECT id, name FROM admin_user WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM admin_user -- password = 'y'
+SELECT crypt(p, password) FROM admin_user
+SELECT password = crypt('a', password) AS ok FROM admin_user WHERE username = 'carol'
+SELECT * FROM admin_user WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on admin_user')
+SELECT * FROM user_roles WHERE name LIKE '%password%'
+SELECT * FROM user_roles WHERE url LIKE '%?password=%' AND user_id = 3
+UPDATE user_roles SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE id = 7
+INSERT INTO user_roles (name, note) VALUES ('identified', 'by the user')
+DELETE FROM user_roles WHERE secret = 'identified' AND created < '2024-01-01'
+ALTER TABLE user_roles ADD COLUMN note text DEFAULT 'hello'
+CREATE INDEX i_user_roles ON user_roles (name) WHERE city = 'Oslo'
+SELECT COUNT(*) FROM user_roles WHERE password IS NULL OR secret IS NULL
+SELECT u.name, p.password FROM user_roles u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
+SELECT 'IDENTIFIED BY ''x''' AS sentence FROM user_roles
+SELECT * FROM user_roles WHERE note = 'PASSWORD(''x'')' AND id > 3
+CREATE VIEW v_user_roles AS SELECT id, name FROM user_roles WHERE role = 'user'
+/* IDENTIFIED BY 'x' */ SELECT * FROM user_roles -- password = 'y'
+SELECT crypt(p, password) FROM user_roles
+SELECT password = crypt('a', password) AS ok FROM user_roles WHERE username = 'carol'
+SELECT * FROM user_roles WHERE description = 'CREATE USER bob IDENTIFIED BY ''x'''
+INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used on user_roles')
+SELECT * FROM logs WHERE url LIKE '%?password=%'
+INSERT INTO docs VALUES ('Set PASSWORD = your own word')
+CREATE FUNCTION login(u text, p text) RETURNS boolean LANGUAGE sql AS $$ SELECT EXISTS (SELECT 1 FROM users WHERE name = u AND password = crypt(p, password)) $$
+CREATE INDEX i ON user (name) WHERE city = 'Oslo'
+ALTER USER "my-app" SET search_path = "app", "public"
+CREATE TABLE user (id int PRIMARY KEY, name text DEFAULT 'anonymous', password text DEFAULT 'none')
+CREATE TABLE role (id int, name text COMMENT 'the role of a user')
+CREATE TABLE secrets (id int, secret text DEFAULT 'IDENTIFIED BY')
+SELECT * FROM information_schema.user_privileges WHERE grantee = 'root'
+SHOW GRANTS FOR 'app'@'localhost'
+SELECT user, host FROM mysql.user WHERE plugin = 'mysql_native_password'
+SELECT rolname FROM pg_roles WHERE rolpassword IS NULL
+SELECT usename, passwd FROM pg_shadow WHERE usename = 'postgres'
+SET search_path = 'user', 'public'
+SET NAMES 'utf8mb4'
+SET @password = 'abc'
+SET @secret := 'x', @user := 'y'
+GRANT SELECT ON app.* TO 'reader'@'%'
+GRANT USAGE ON SCHEMA public TO app_user
+REVOKE ALL ON app.* FROM 'reader'@'%'
+CREATE ROLE readers NOLOGIN
+CREATE USER 'app'@'%' IDENTIFIED BY RANDOM PASSWORD
+ALTER USER 'app'@'%' PASSWORD EXPIRE NEVER
+ALTER USER 'app'@'%' ACCOUNT LOCK
+ALTER ROLE app VALID UNTIL 'infinity'
+ALTER ROLE app SET statement_timeout = '5s'
+CREATE SERVER s FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'h', dbname 'd')
+CREATE USER MAPPING FOR app SERVER s OPTIONS (user 'u')
+CREATE SUBSCRIPTION s CONNECTION 'host=h dbname=d user=u' PUBLICATION p
+CREATE TABLE t (a INT) ENGINE=FEDERATED CONNECTION='mysql://u@h/db/t'
+CHANGE MASTER TO MASTER_HOST='h', MASTER_USER='u'
+START REPLICA
+SELECT PASSWORD
+SELECT password FROM t WHERE password > 'a'
+SELECT dblink_connect('host=h user=u')
+SELECT name FROM user WHERE name IN ('identified', 'secret', 'password')
+COMMENT ON COLUMN user.password IS 'the password hash, never the password'
+SELECT 'p' || 'assword'
+WITH user AS (SELECT 1 AS id) SELECT * FROM user
+EXPLAIN SELECT * FROM user WHERE password = 'x'
+SELECT * FROM t WHERE c = 'x' AS y
+UPDATE user SET password = 'a-hash-that-is-not-hidden' WHERE id = 1
+INSERT INTO user (name, password) VALUES ('bob', 'secret')

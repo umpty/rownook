@@ -4,6 +4,7 @@ import { button, el, fill, keys } from './dom.ts';
 import { check, choose, field, segments, text } from './fields.ts';
 import { type Connection, connected, connection, newConnection, type Opened } from './model.ts';
 import { z } from './shape.ts';
+import { track } from './typing.ts';
 
 export const environmentNames = {
   none: 'None',
@@ -106,6 +107,7 @@ export class Connections {
   constructor(opened: (opened: Opened) => void, openFile: () => void) {
     this.#opened = opened;
     this.#openFile = openFile;
+    track(() => this.element.isConnected && this.#isDirty);
     this.element = el(
       'main',
       { class: 'split' },
@@ -161,6 +163,20 @@ export class Connections {
     this.#password = undefined;
     this.#drawList();
     this.#drawForm();
+  }
+
+  /** What is on the form differs from what was kept, or a password was typed. */
+  get #isDirty(): boolean {
+    const kept = this.#all.find((one) => one.id !== '' && one.id === this.#now.id) ?? newConnection;
+    const sorted = (value: unknown): string =>
+      JSON.stringify(value, (_, inner: unknown) =>
+        inner !== null && typeof inner === 'object' && !Array.isArray(inner)
+          ? Object.fromEntries(
+              Object.entries(inner).sort(([one], [other]) => one.localeCompare(other)),
+            )
+          : inner,
+      );
+    return sorted(kept) !== sorted(this.#now) || (this.#password ?? '') !== '';
   }
 
   #change(change: Partial<Connection>, redraw = false): void {

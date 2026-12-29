@@ -328,7 +328,7 @@ impl SignIn<'_> {
                             if !self.is_known && !self.is_tunnelled =>
                         {
                             return Err(Problem::refused(
-                                "The server asks for the password sealed with a key, and nobody vouches for this server",
+                                "The server asks for the password sealed with a key, and nobody vouches for this server. Turn encryption on, or connect by SSH",
                             ));
                         }
                         ("caching_sha2_password" | "sha256_password", key) => {

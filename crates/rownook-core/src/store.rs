@@ -154,6 +154,33 @@ pub struct Store {
     directory: PathBuf,
 }
 
+const COPY: &str = "history-before-cleaning.jsonl";
+
+/// What the cleaning of the history did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cleaning {
+    /// Entries whose passwords were hidden.
+    pub changed: u64,
+    /// Lines that could not be read and were left as they were.
+    pub unreadable: u64,
+}
+
+/// A line that the cleaning changed, as it is in the history now and as it was.
+#[derive(Serialize, Deserialize)]
+struct Set {
+    now: String,
+    entry: Entry,
+}
+
+/// The statement of an old entry without its passwords, by the rules of both dialects.
+fn cleaned(statement: &str) -> String {
+    let mut clean = statement.to_owned();
+    for engine in [Engine::MySql, Engine::Postgres] {
+        clean = without_secrets(Dialect::new(engine, false), &clean);
+    }
+    clean
+}
+
 fn trouble(path: &Path, error: impl std::fmt::Display) -> Problem {
     Problem::refused(format!("{}: {error}", path.display()))
 }
@@ -179,53 +206,137 @@ impl Store {
     }
 
     /// The history of an older version may hold passwords that its rules did not hide. They are hidden once, by the
-    /// rules of this version, and the file says that this was done. A file that cannot be read is left as it is.
+    /// rules of this version. The lines that really change are set aside in a file that only the user can read, so
+    /// that they can be put back. Lines that cannot be read are left as they are and counted. Only when the work is
+    /// done does a record say so, so that an interrupted start does it again and a finished one never does.
     fn clean_history_once(&self) {
-        let done = self.path("history.cleaned-1");
-        if done.exists() {
+        let record = self.path("history-cleaning.json");
+        if record.exists() {
             return;
         }
         let path = self.path("history.jsonl");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(_) => return,
         };
-        let mut kept = Vec::new();
-        for line in text.lines() {
-            let Ok(mut entry) = serde_json::from_str::<Entry>(line) else {
+        let (mut kept, mut aside) = (Vec::new(), Vec::new());
+        let mut done = Cleaning::default();
+        for line in bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            let parsed = std::str::from_utf8(line)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Entry>(text).ok());
+            kept.push(b'\n');
+            let Some(entry) = parsed else {
+                done.unreadable += 1;
+                kept.extend_from_slice(line);
                 continue;
             };
-            let mut clean = entry.statement.clone();
-            for engine in [Engine::MySql, Engine::Postgres] {
-                clean = without_secrets(Dialect::new(engine, false), &clean);
-            }
+            let clean = cleaned(&entry.statement);
+            let mut now = entry.clone();
             if clean != entry.statement {
-                entry.statement = clean;
-                entry.masked = true;
-                entry.problem = entry.problem.map(|_| "Not done".to_owned());
+                now.statement.clone_from(&clean);
+                now.masked = true;
+                now.problem = now.problem.map(|_| "Not done".to_owned());
+                done.changed += 1;
+                let set = Set { now: clean, entry };
+                aside.push(b'\n');
+                if serde_json::to_writer(&mut aside, &set).is_err() {
+                    return;
+                }
             }
-            kept.push(b'\n');
-            if serde_json::to_writer(&mut kept, &entry).is_err() {
+            if serde_json::to_writer(&mut kept, &now).is_err() {
                 return;
             }
         }
-        let next = self.path("history.jsonl.next");
+        if done.changed > 0 && Self::write_private(&self.path(COPY), &aside).is_err() {
+            return;
+        }
+        if done.changed > 0 && Self::write_private(&path, &kept).is_err() {
+            return;
+        }
+        let _ = Self::write_private(&record, &serde_json::to_vec(&done).unwrap_or_default());
+    }
+
+    fn write_private(path: &Path, content: &[u8]) -> std::io::Result<()> {
+        let next = PathBuf::from(format!("{}.next", path.display()));
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
-        let written = if text.is_empty() {
-            Ok(())
-        } else {
-            private(&mut options)
-                .open(&next)
-                .and_then(|mut file| file.write_all(&kept))
-                .and_then(|()| fs::rename(&next, &path))
+        let mut file = private(&mut options).open(&next)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        fs::rename(&next, path)
+    }
+
+    /// What the cleaning of the history did, when there is something to tell.
+    pub fn cleaning(&self) -> Result<Option<Cleaning>> {
+        let record = self.path("history-cleaning.json");
+        let Ok(text) = fs::read(&record) else {
+            return Ok(None);
         };
-        if written.is_ok() {
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create(true);
-            let _ = private(&mut options).open(done);
+        let done: Cleaning =
+            serde_json::from_slice(&text).map_err(|error| trouble(&record, error))?;
+        Ok((done.changed > 0 || done.unreadable > 0).then_some(done))
+    }
+
+    /// Puts the lines back that the cleaning changed, and removes the copy.
+    pub fn undo_cleaning(&self) -> Result<()> {
+        let copy = self.path(COPY);
+        let path = self.path("history.jsonl");
+        let sets: Vec<Set> = match fs::read(&copy) {
+            Ok(text) => text
+                .split(|byte| *byte == b'\n')
+                .filter_map(|line| serde_json::from_slice(line).ok())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        if !sets.is_empty() {
+            let bytes = fs::read(&path).map_err(|error| trouble(&path, error))?;
+            let mut kept = Vec::new();
+            for line in bytes
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+            {
+                kept.push(b'\n');
+                let entry = serde_json::from_slice::<Entry>(line).ok();
+                let back = entry.as_ref().and_then(|now| {
+                    sets.iter().find(|set| {
+                        set.entry.at == now.at
+                            && set.entry.connection == now.connection
+                            && set.entry.milliseconds == now.milliseconds
+                            && set.now == now.statement
+                            && now.masked
+                    })
+                });
+                match back {
+                    Some(set) => serde_json::to_writer(&mut kept, &set.entry)
+                        .map_err(|error| trouble(&path, error))?,
+                    None => kept.extend_from_slice(line),
+                }
+            }
+            Self::write_private(&path, &kept).map_err(|error| trouble(&path, error))?;
         }
+        self.remove_copy()
+    }
+
+    /// Removes the copy of the lines that the cleaning changed. They cannot be put back after that.
+    pub fn remove_copy(&self) -> Result<()> {
+        let copy = self.path(COPY);
+        match fs::remove_file(&copy) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(trouble(&copy, error));
+            }
+            _ => {}
+        }
+        let record = self.path("history-cleaning.json");
+        Self::write_private(
+            &record,
+            &serde_json::to_vec(&Cleaning::default()).unwrap_or_default(),
+        )
+        .map_err(|error| trouble(&record, error))
     }
 
     pub(crate) fn directory(&self) -> &Path {
@@ -328,14 +439,14 @@ impl Store {
     /// The history, the newest first. A line that was cut off by a crash is passed over.
     pub fn history(&self) -> Result<Vec<Entry>> {
         let path = self.path("history.jsonl");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(trouble(&path, error)),
         };
-        let mut entries: Vec<Entry> = text
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
+        let mut entries: Vec<Entry> = bytes
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
             .collect();
         if entries.len() > MOST_HISTORY + MOST_HISTORY / 5 {
             entries.drain(..entries.len() - MOST_HISTORY);
@@ -426,10 +537,8 @@ mod tests {
         assert_eq!(store.drafts("a1").unwrap(), ["SELECT 1"]);
     }
 
-    #[test]
-    fn an_old_history_is_cleaned_once() {
-        let directory = tempfile::tempdir().unwrap();
-        let entry = |statement: &str, problem: Option<&str>| Entry {
+    fn old_entry(statement: &str, problem: Option<&str>) -> Entry {
+        Entry {
             at: 1,
             connection: "a".to_owned(),
             schema: None,
@@ -437,24 +546,33 @@ mod tests {
             milliseconds: 1,
             problem: problem.map(str::to_owned),
             masked: false,
-        };
+        }
+    }
+
+    fn lines(entries: &[Entry]) -> Vec<u8> {
+        let mut lines = Vec::new();
+        for one in entries {
+            lines.push(b'\n');
+            lines.extend(serde_json::to_vec(one).unwrap());
+        }
+        lines
+    }
+
+    const ORDINARY: &str = "SELECT * FROM logs WHERE url LIKE '%?password=%'";
+
+    #[test]
+    fn an_old_history_is_cleaned_once_and_can_be_put_back() {
+        let directory = tempfile::tempdir().unwrap();
         let old = [
-            entry("SET PASSWORD FOR '***'@'h' = PASSWORD('marker')", None),
-            entry(
-                "ALTER USER 'a'@'%' IDENTIFIED BY '***' REPLACE 'marker'",
+            old_entry("SET PASSWORD FOR 'a'@'h' = PASSWORD('marker')", None),
+            old_entry(
+                "ALTER USER 'a'@'%' IDENTIFIED BY 'x' REPLACE 'marker'",
                 Some("near 'marker'"),
             ),
-            entry(
-                "SELECT * FROM wp_options WHERE option_name = 'siteurl'",
-                None,
-            ),
+            old_entry(ORDINARY, None),
         ];
-        let mut lines = String::new();
-        for one in &old {
-            lines.push('\n');
-            lines.push_str(&serde_json::to_string(one).unwrap());
-        }
-        fs::write(directory.path().join("history.jsonl"), lines).unwrap();
+        let written = lines(&old);
+        fs::write(directory.path().join("history.jsonl"), &written).unwrap();
         let store = Store::open(directory.path().to_owned()).unwrap();
         let text = fs::read_to_string(directory.path().join("history.jsonl")).unwrap();
         assert!(!text.contains("marker"), "{text}");
@@ -464,16 +582,90 @@ mod tests {
         assert!(history[2].masked);
         assert!(!history[0].masked);
         assert_eq!(
-            history[0].statement,
-            "SELECT * FROM wp_options WHERE option_name = 'siteurl'"
+            history[0].statement, ORDINARY,
+            "an ordinary query is not touched"
         );
+        let copy = directory.path().join(COPY);
+        let set_aside = fs::read_to_string(&copy).unwrap();
+        assert_eq!(
+            set_aside.lines().filter(|line| !line.is_empty()).count(),
+            2,
+            "only the changed lines"
+        );
+        assert!(!set_aside.contains(ORDINARY));
+        assert_eq!(
+            store.cleaning().unwrap(),
+            Some(Cleaning {
+                changed: 2,
+                unreadable: 0
+            })
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&copy).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        store.undo_cleaning().unwrap();
+        let back = store.history().unwrap();
+        assert_eq!(back[2].statement, old[0].statement);
+        assert_eq!(back[1].problem, old[1].problem);
+        assert_eq!(back[0].statement, ORDINARY);
+        assert!(!copy.exists());
+        assert_eq!(store.cleaning().unwrap(), None);
+    }
+
+    #[test]
+    fn the_cleaning_runs_once_and_never_again() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join("history.jsonl"),
+            lines(&[old_entry("CREATE USER a IDENTIFIED BY 'marker'", None)]),
+        )
+        .unwrap();
+        let store = Store::open(directory.path().to_owned()).unwrap();
+        let copy = directory.path().join(COPY);
+        let first = fs::read(&copy).unwrap();
         store
-            .remember(&entry("SELECT 'marker' AS password", None))
+            .remember(&old_entry("CREATE USER b IDENTIFIED BY 'later'", None))
             .unwrap();
-        let again = Store::open(directory.path().to_owned()).unwrap();
+        store.remove_copy().unwrap();
+        for _ in 0..3 {
+            let again = Store::open(directory.path().to_owned()).unwrap();
+            assert!(!copy.exists(), "a second start made the copy again");
+            assert!(
+                again.history().unwrap()[0].statement.contains("'later'"),
+                "a second start cleaned the history again"
+            );
+        }
+        assert_ne!(first.len(), 0);
+    }
+
+    #[test]
+    fn a_history_with_bytes_that_are_no_text_is_cleaned_and_says_so() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = lines(&[old_entry("CREATE USER a IDENTIFIED BY 'marker'", None)]);
+        bytes.extend_from_slice(b"\n{\"at\": 1, \"statement\": \"\xff\xfe\"}");
+        fs::write(directory.path().join("history.jsonl"), &bytes).unwrap();
+        let store = Store::open(directory.path().to_owned()).unwrap();
+        assert_eq!(
+            store.cleaning().unwrap(),
+            Some(Cleaning {
+                changed: 1,
+                unreadable: 1
+            })
+        );
+        let after = fs::read(directory.path().join("history.jsonl")).unwrap();
         assert!(
-            again.history().unwrap()[0].statement.contains("marker"),
-            "cleaned once, and not again"
+            after.windows(2).any(|pair| pair == b"\xff\xfe"),
+            "what was not read is left as it was"
+        );
+        assert!(!String::from_utf8_lossy(&after).contains("marker"));
+        store.undo_cleaning().unwrap();
+        assert!(
+            String::from_utf8_lossy(&fs::read(directory.path().join("history.jsonl")).unwrap())
+                .contains("marker")
         );
     }
 

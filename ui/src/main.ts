@@ -5,6 +5,7 @@ import { command, el, fill } from './dom.ts';
 import { chooseDump, openDump } from './dump.ts';
 import { field, text } from './fields.ts';
 import { type ChosenFile, notice, type Opened } from './model.ts';
+import { hasTyped, onTyping } from './typing.ts';
 import { Workspace } from './workspace.ts';
 
 const app = document.querySelector('#app') ?? document.body;
@@ -67,6 +68,40 @@ async function question(id: number, words: string, secret: boolean): Promise<voi
   await call('answer', { id, answer: answer ?? null }, nothing);
 }
 
+let isLeaving = false;
+
+/** The window shows the connections: what was typed there and not kept is not lost without a question. */
+async function leaveForm(): Promise<void> {
+  if (isLeaving) {
+    return;
+  }
+  isLeaving = true;
+  try {
+    const answer = hasTyped()
+      ? await ask({
+          title: 'Discard what is not saved?',
+          body: [el('p', {}, 'A connection that is being typed')],
+          action: 'Discard',
+          kind: 'danger',
+          accept: () => true,
+        })
+      : true;
+    if (answer === true) {
+      await call('close-window', {}, nothing);
+    }
+  } finally {
+    isLeaving = false;
+  }
+}
+
+let isTold = false;
+onTyping(() => {
+  if (!workspace && hasTyped() !== isTold) {
+    isTold = hasTyped();
+    void call('unsaved', { unsaved: isTold }, nothing);
+  }
+});
+
 async function listen(): Promise<void> {
   for (;;) {
     const next = await call('notice', {}, notice);
@@ -85,7 +120,8 @@ async function listen(): Promise<void> {
     } else if (workspace) {
       void workspace.choose(next.item);
     } else if (next.item === 'close') {
-      await call('close-window', {}, nothing);
+      await call('asking', {}, nothing);
+      await leaveForm();
     }
   }
 }

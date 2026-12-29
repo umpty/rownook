@@ -38,7 +38,7 @@ func press(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     usleep(15_000)
   }
 }
-let named: [String: CGKeyCode] = ["return": 36, "tab": 48, "escape": 53, "down": 125, "right": 124, "pagedown": 121, "end": 119, "home": 115, "t": 17, "w": 13, "p": 35, "q": 12]
+let named: [String: CGKeyCode] = ["return": 36, "tab": 48, "escape": 53, "down": 125, "right": 124, "space": 49, "pagedown": 121, "end": 119, "home": 115, "t": 17, "w": 13, "p": 35, "q": 12]
 if !CGPreflightPostEventAccess() {
   print("nobody may press keys here")
   exit(3)
@@ -95,7 +95,10 @@ const file = join(tmpdir(), 'many.sqlite');
 makeMany(file);
 mkdirSync(store, { recursive: true });
 const connect = (connection) =>
-  writeFileSync(join(store, 'connections.json'), JSON.stringify({ version: 1, content: [connection] }));
+  writeFileSync(
+    join(store, 'connections.json'),
+    JSON.stringify({ version: 1, content: [connection] }),
+  );
 connect({ id: 'a1', name: 'live', engine: 'sqlite', environment: 'production', file });
 
 run('open', '/Applications/rownook.app');
@@ -115,13 +118,19 @@ run(keys, 'escape', 'cmd+return');
 await sleep(1500);
 run(keys, 'tab', 'return');
 const history = join(store, 'history.jsonl');
-const isUsed = await until('runs a statement', () => existsSync(history) && readFileSync(history, 'utf8').includes('by keys'));
+const isUsed = await until(
+  'runs a statement',
+  () => existsSync(history) && readFileSync(history, 'utf8').includes('by keys'),
+);
 if (!isUsed) {
   // Everything after this would only measure a window that nobody uses.
   process.exit(1);
 }
 const database = new DatabaseSync(file, { readOnly: true });
-check('changes one row', database.prepare("SELECT count(*) AS n FROM many WHERE name = 'by keys'").get().n === 1);
+check(
+  'changes one row',
+  database.prepare("SELECT count(*) AS n FROM many WHERE name = 'by keys'").get().n === 1,
+);
 database.close();
 results.memoryAfterUse = memory();
 
@@ -148,7 +157,10 @@ if (minutes > 0) {
   while (Date.now() - start < minutes * 60_000) {
     turns += 1;
     run(keys, 'cmd+t');
-    run(keys, turns % 5 === 0 ? 'SELECT * FROM many' : 'SELECT * FROM many WHERE id > 5000 LIMIT 5000');
+    run(
+      keys,
+      turns % 5 === 0 ? 'SELECT * FROM many' : 'SELECT * FROM many WHERE id > 5000 LIMIT 5000',
+    );
     run(keys, 'escape', 'cmd+return');
     await sleep(3000);
     run(keys, 'cmd+p', 'many', 'return');
@@ -160,7 +172,14 @@ if (minutes > 0) {
     run(keys, 'cmd+w');
     await sleep(300);
     if (Date.now() - start > next * 60_000) {
-      const now = { minute: next, turns, statements: ran() - before, memory: memory(), work: Math.round(work()), parts: parts() };
+      const now = {
+        minute: next,
+        turns,
+        statements: ran() - before,
+        memory: memory(),
+        work: Math.round(work()),
+        parts: parts(),
+      };
       results.long.push(now);
       console.log(JSON.stringify(now));
       next += 1;
@@ -226,8 +245,78 @@ await sleep(1500);
 run(keys, 'tab', 'return');
 await until('quits after discarding', isGone);
 const kept = new DatabaseSync(file, { readOnly: true });
-check('discarding saved nothing', kept.prepare("SELECT count(*) AS n FROM many WHERE name = 'z' OR id = 'z'").get().n === 0);
+check(
+  'discarding saved nothing',
+  kept.prepare("SELECT count(*) AS n FROM many WHERE name = 'z' OR id = 'z'").get().n === 0,
+);
 kept.close();
+
+// What is still being typed counts as unsaved: in the form of a connection, in a cell and in the value window.
+run('open', '/Applications/rownook.app');
+await sleep(5000);
+run(keys, 'x');
+for (const [place, wait] of [['the form of a connection', 500]]) {
+  run(keys, 'cmd+q');
+  await sleep(2000 + wait);
+  check(`quitting asks while ${place} is typed in`, !isGone());
+  run(keys, 'escape');
+  await sleep(800);
+  check(`Cancel keeps the program while ${place} is typed in`, !isGone());
+}
+run(keys, 'return');
+await sleep(2500);
+run(keys, 'cmd+p', 'many', 'return');
+await sleep(2000);
+run(keys, 'right', 'halfway');
+run(keys, 'cmd+q');
+await sleep(2000);
+check('quitting asks while a cell is typed in', !isGone());
+run(keys, 'escape');
+await sleep(800);
+check('Cancel keeps the program while a cell is typed in', !isGone());
+run(keys, '!', 'return');
+await sleep(600);
+run(keys, ' ');
+await sleep(1500);
+run(keys, 'cmd+a', 'a long text');
+await sleep(500);
+picture('typed-value-window');
+run(keys, 'cmd+q');
+await sleep(2000);
+check('quitting asks while the value window is typed in', !isGone());
+picture('value-window-quit-asked');
+run(keys, 'escape');
+await sleep(800);
+check('Cancel keeps the program while the value window is typed in', !isGone());
+picture('value-window-after-cancel');
+run(keys, '!');
+await sleep(500);
+picture('value-window-after-bang');
+run(keys, 'tab', 'tab', 'tab', 'return');
+await sleep(1000);
+picture('after-value-window');
+run(keys, 'cmd+s');
+await sleep(1500);
+run(keys, 'return');
+await sleep(2500);
+const typedIn = new DatabaseSync(file, { readOnly: true });
+const names = typedIn
+  .prepare("SELECT name FROM many WHERE name LIKE '%!'")
+  .all()
+  .map((row) => row.name);
+typedIn.close();
+check(
+  'Cancel left the text of the cell where it was',
+  names.includes('halfway!'),
+  JSON.stringify(names),
+);
+check(
+  'Cancel left the text of the value window where it was',
+  names.includes('a long text!'),
+  JSON.stringify(names),
+);
+run(keys, 'cmd+q');
+await until('quits after the typed values were kept', isGone);
 
 // What was typed in the last second is written before the program ends.
 run('open', '/Applications/rownook.app');
@@ -240,12 +329,21 @@ run(keys, 'SELECT 111 -- last words');
 run(keys, 'cmd+q');
 await until('quits after typing', isGone);
 const draft = join(store, 'draft-a1.json');
-check('saves what was typed in the last second', existsSync(draft) && readFileSync(draft, 'utf8').includes('last words'));
+check(
+  'saves what was typed in the last second',
+  existsSync(draft) && readFileSync(draft, 'utf8').includes('last words'),
+);
 
 // A password is typed and saved. The next start has to find it by itself.
 const secret = 'marker-password';
 const { server, heard } = await nosy();
-connect({ id: 'a2', name: 'far', engine: 'postgres', user: 'someone', port: server.address().port });
+connect({
+  id: 'a2',
+  name: 'far',
+  engine: 'postgres',
+  user: 'someone',
+  port: server.address().port,
+});
 run('open', '/Applications/rownook.app');
 await sleep(4000);
 // From the name over environment, road, host, port and user to the password, and on to Save.
