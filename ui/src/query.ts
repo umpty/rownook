@@ -438,6 +438,19 @@ export class QueryView {
     });
     if (chosen) {
       const known = await call('favourites', {}, favourites);
+      const old = known.find((one) => one.name === chosen);
+      if (
+        old &&
+        !(await ask({
+          title: `Replace ${chosen}?`,
+          body: [el('pre', { class: 'create' }, old.statement)],
+          action: 'Replace',
+          kind: 'danger',
+          accept: () => true,
+        }))
+      ) {
+        return;
+      }
       const others = known.filter((one) => one.name !== chosen);
       await call(
         'save-favourites',

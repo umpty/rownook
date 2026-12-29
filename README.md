@@ -23,7 +23,7 @@ The packages are not signed by Apple or Microsoft. macOS refuses the first start
 Fill in a connection and press return.
 
 - **Address, socket or SSH.** SSH runs the `ssh` of your system, so its keys, agent, configuration and known hosts work as they do in a terminal. No port is opened on your machine. The passphrase of a key and the password of SSH are asked for once, and forgotten when you disconnect.
-- **Encryption** is required, unless the server is on your own machine or behind SSH. A certificate that nobody vouches for is shown with its fingerprint, and you can trust that one. The bar at the top always says how the connection is protected.
+- **Encryption** is required, unless the server is on your own machine or behind SSH. A certificate that nobody vouches for is shown with its fingerprint, and you can trust that one. Without encryption, a server that nobody vouches for gets the password neither in plain text nor sealed with a key that it sends. The bar at the top always says how the connection is protected.
 - **PostgreSQL** shows one database at a time, with its schemas in the list. Without a name it is the database of the user.
 - **Read only** refuses every statement that could change something, and the tables cannot be changed. The bar says so.
 - **Environment** colours the bar: red for production. There, every change asks once more.
@@ -59,9 +59,10 @@ Values are shown as the server has them, with every digit. `NULL`, an empty text
 | Ctrl Shift Return | Run all statements |
 | Ctrl . | Stop, on the server too |
 | Ctrl T, Ctrl W | New tab, close tab |
+| Ctrl Shift T | Bring back the last closed tab, with its text |
 | Ctrl P | Find a table |
 
-`UPDATE` and `DELETE` without a condition and `TRUNCATE` ask first and say how many rows it is about. `DROP` asks first too The same holds inside `EXPLAIN ANALYZE`, `ANALYZE`, `SET STATEMENT` and `WITH`, and for an `EXPLAIN ANALYZE` that cannot be read. `DO`, `MERGE`, `COPY (DELETE ...)` and compound blocks are not looked into. **Keep** saves a query, and **Library** lists those you kept and those you ran. A tab has a connection of its own, and shows when a transaction is open. Texts are saved while you write, exactly as written, in a file that only you can read: a password in an open tab is in that file. In the history, the text after `IDENTIFIED BY`, `PASSWORD`, `AS` or `WITH` in a statement about users, roles, servers or subscriptions is kept as `'***'`, and a problem of such a statement only by its code. Only statements the program recognises are covered. A statement from the history with a hidden text asks before it runs.
+`UPDATE` and `DELETE` without a condition and `TRUNCATE` ask first and say how many rows it is about. `DROP` asks first too. The same holds inside `EXPLAIN ANALYZE`, `ANALYZE`, `SET STATEMENT` and `WITH`, and for an `EXPLAIN ANALYZE` that cannot be read. `DO`, `MERGE`, `COPY (DELETE ...)` and compound blocks are not looked into. **Keep** saves a query, and **Library** lists those you kept and those you ran. A tab has a connection of its own, and shows when a transaction is open. Texts are saved while you write, exactly as written, in a file that only you can read: a password in an open tab is in that file. In the history, the text after `IDENTIFIED BY`, `PASSWORD`, `AS` or `WITH` in a statement about users, roles, servers or subscriptions is kept as `'***'`, and a problem of such a statement only by its code. Only statements the program recognises are covered. A statement from the history with a hidden text asks before it runs.
 
 ### SQL files
 

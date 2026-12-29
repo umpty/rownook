@@ -182,20 +182,19 @@ run(keys, 'cmd+p', 'many', 'return');
 await sleep(1500);
 run(keys, 'right', 'z', 'return');
 await sleep(800);
+const pressQuit = () => run(keys, 'cmd+q');
+const quitEvent = () => {
+  try {
+    run('osascript', '-e', 'tell application "rownook" to quit');
+  } catch {
+    // The program answers that it was cancelled.
+  }
+};
 for (const [how, quit] of [
-  ['first cmd+q', () => run(keys, 'cmd+q')],
-  ['second cmd+q', () => run(keys, 'cmd+q')],
-  [
-    'quit event',
-    () => {
-      try {
-        run('osascript', '-e', 'tell application "rownook" to quit');
-      } catch {
-        // The program answers that it was cancelled.
-      }
-    },
-  ],
-  ['third cmd+q', () => run(keys, 'cmd+q')],
+  ['first cmd+q', pressQuit],
+  ['second cmd+q', pressQuit],
+  ['quit event', quitEvent],
+  ['third cmd+q', pressQuit],
 ]) {
   quit();
   await sleep(2000);
@@ -204,6 +203,24 @@ for (const [how, quit] of [
   await sleep(800);
   check(`${how} cancelled keeps the program`, !isGone());
 }
+// Asking twice before answering, and asking again long after the answer, as Dock and logging out do.
+for (const [how, first, second] of [
+  ['two cmd+q', pressQuit, pressQuit],
+  ['cmd+q and the quit event', pressQuit, quitEvent],
+  ['two quit events', quitEvent, quitEvent],
+]) {
+  first();
+  await sleep(500);
+  second();
+  await sleep(1500);
+  run(keys, 'escape');
+  await sleep(12000);
+  pressQuit();
+  await sleep(2000);
+  check(`${how}, Cancel, 12 s, asks again`, !isGone());
+  run(keys, 'escape');
+  await sleep(800);
+}
 run(keys, 'cmd+q');
 await sleep(1500);
 run(keys, 'tab', 'return');
@@ -211,6 +228,19 @@ await until('quits after discarding', isGone);
 const kept = new DatabaseSync(file, { readOnly: true });
 check('discarding saved nothing', kept.prepare("SELECT count(*) AS n FROM many WHERE name = 'z' OR id = 'z'").get().n === 0);
 kept.close();
+
+// What was typed in the last second is written before the program ends.
+run('open', '/Applications/rownook.app');
+await sleep(5000);
+run(keys, 'return');
+await sleep(2500);
+run(keys, 'cmd+t');
+await sleep(800);
+run(keys, 'SELECT 111 -- last words');
+run(keys, 'cmd+q');
+await until('quits after typing', isGone);
+const draft = join(store, 'draft-a1.json');
+check('saves what was typed in the last second', existsSync(draft) && readFileSync(draft, 'utf8').includes('last words'));
 
 // A password is typed and saved. The next start has to find it by itself.
 const secret = 'marker-password';

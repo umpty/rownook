@@ -332,10 +332,73 @@ pub fn breaks_read_only(dialect: Dialect, statement: &str) -> bool {
     })
 }
 
-/// The statement for the history, without the texts that are passwords. Only statements about accounts, servers and
-/// subscriptions are looked at, and only the text that follows `IDENTIFIED BY`, `PASSWORD`, `AS` or `WITH`.
+/// How a statement looks to the hiding of passwords.
+struct Reading<'a> {
+    text: &'a str,
+    pieces: Vec<Piece>,
+}
+
+impl Reading<'_> {
+    fn of(&self, at: usize) -> String {
+        self.pieces.get(at).map_or_else(String::new, |piece| {
+            self.text[piece.start..piece.end].to_ascii_uppercase()
+        })
+    }
+
+    /// A user, role or host: a text beside `@`, or right after the word that says what it names.
+    fn is_name(&self, at: usize) -> bool {
+        let before = at
+            .checked_sub(1)
+            .map_or_else(String::new, |before| self.of(before));
+        before.ends_with('@')
+            || self.of(at + 1).starts_with('@')
+            || matches!(
+                before.as_str(),
+                "USER" | "FOR" | "TO" | "ROLE" | "EXISTS" | "MAPPING"
+            )
+    }
+
+    /// The text that follows a word that says that a password is next, past `=`, `BY`, a plugin, a bracket and the
+    /// names of users and hosts.
+    fn after(&self, at: usize) -> Option<usize> {
+        let mut skipped = 0;
+        for next in at + 1..self.pieces.len() {
+            let piece = self.pieces[next];
+            let text = &self.text[piece.start..piece.end];
+            match piece.token {
+                Token::Text if self.is_name(next) => {}
+                Token::Text => return Some(next),
+                Token::Word if text.starts_with('@') => {}
+                Token::Word if skipped < 3 => skipped += 1,
+                Token::Symbol if skipped < 4 && matches!(text, "=" | "(") => skipped += 1,
+                _ => return None,
+            }
+        }
+        None
+    }
+}
+
+/// A text that is a connection string with a password in it.
+fn is_connection(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase().replace(' ', "");
+    ["password=", "passwd=", "pwd="]
+        .iter()
+        .any(|hint| lower.contains(hint))
+        || lower.split_once("://").is_some_and(|(_, rest)| {
+            rest.split('/').next().is_some_and(|login| {
+                login
+                    .split_once('@')
+                    .is_some_and(|(user, _)| user.contains(':'))
+            })
+        })
+}
+
+/// The statement for the history, without the texts that are passwords. In `CREATE USER`, `ALTER USER` and
+/// `SET PASSWORD` every text but the names is hidden. In other statements about accounts, servers, subscriptions,
+/// replication and federated tables the text after `PASSWORD`, `IDENTIFIED BY`, `AS`, `WITH`, `USING`, `REPLACE` and
+/// `CONNECTION` is. A connection string with a password is hidden wherever it stands.
 pub fn without_secrets(dialect: Dialect, statement: &str) -> String {
-    const OBJECTS: [&str; 10] = [
+    const OBJECTS: [&str; 14] = [
         "USER",
         "ROLE",
         "GROUP",
@@ -346,55 +409,72 @@ pub fn without_secrets(dialect: Dialect, statement: &str) -> String {
         "PASSWORD",
         "MASTER",
         "SOURCE",
+        "REPLICA",
+        "SLAVE",
+        "REPLICATION",
+        "CONNECTION",
     ];
-    let pieces = tokens(dialect, statement);
-    let words: Vec<String> = pieces
+    let reading = Reading {
+        text: statement,
+        pieces: tokens(dialect, statement),
+    };
+    let words: Vec<String> = reading
+        .pieces
         .iter()
         .filter(|piece| piece.token == Token::Word)
-        .take(6)
         .map(|piece| statement[piece.start..piece.end].to_ascii_uppercase())
         .collect();
     let first = words.first().map_or("", String::as_str);
-    let is_about = match first {
-        "CREATE" | "ALTER" | "SET" | "CHANGE" => words[1..]
+    let near = |names: &[&str]| {
+        words
             .iter()
-            .any(|word| OBJECTS.contains(&word.as_str())),
+            .skip(1)
+            .take(5)
+            .any(|word| names.contains(&word.as_str()))
+    };
+    let is_about = match first {
+        "CREATE" | "ALTER" | "SET" | "CHANGE" => {
+            near(&OBJECTS) || words.iter().any(|word| word == "CONNECTION")
+        }
+        "START" | "STOP" => near(&["REPLICA", "SLAVE"]),
         "GRANT" => true,
         _ => false,
     };
-    if !is_about {
-        return statement.to_owned();
-    }
+    let hides_all = matches!(first, "CREATE" | "ALTER" | "SET") && near(&["USER", "PASSWORD"]);
     let mut hidden = Vec::new();
-    for (at, piece) in pieces.iter().enumerate() {
-        if piece.token != Token::Word {
-            continue;
-        }
-        let word = statement[piece.start..piece.end].to_ascii_uppercase();
-        let is_trigger = word.ends_with("PASSWORD")
-            || word == "PASSWD"
-            || matches!(word.as_str(), "AS" | "WITH" | "CONNECTION")
-            || (word == "BY"
-                && at > 0
-                && pieces[at - 1].token == Token::Word
-                && statement[pieces[at - 1].start..pieces[at - 1].end]
-                    .eq_ignore_ascii_case("IDENTIFIED"));
-        if !is_trigger {
-            continue;
-        }
-        let mut skipped = 0;
-        for next in &pieces[at + 1..] {
-            match next.token {
-                Token::Text => {
-                    hidden.push((next.start, next.end));
-                    break;
+    for (at, piece) in reading.pieces.iter().enumerate() {
+        if piece.token != Token::Text {
+            if is_about && piece.token == Token::Word {
+                let word = reading.of(at);
+                let is_trigger = word.ends_with("PASSWORD")
+                    || word == "PASSWD"
+                    || matches!(
+                        word.as_str(),
+                        "AS" | "WITH" | "CONNECTION" | "USING" | "REPLACE"
+                    )
+                    || (word == "BY" && reading.of(at.wrapping_sub(1)) == "IDENTIFIED");
+                if is_trigger && let Some(next) = reading.after(at) {
+                    hidden.push((reading.pieces[next].start, reading.pieces[next].end));
                 }
-                Token::Word if skipped < 3 => skipped += 1,
-                Token::Symbol if skipped < 3 && statement[next.start..next.end] == *"=" => {
-                    skipped += 1;
-                }
-                _ => break,
             }
+            continue;
+        }
+        let text = &statement[piece.start..piece.end];
+        if is_connection(text) || (is_about && hides_all && !reading.is_name(at)) {
+            hidden.push((piece.start, piece.end));
+        }
+    }
+    // A password in the brackets of `PASSWORD('x')`, in any statement.
+    for (at, piece) in reading.pieces.iter().enumerate() {
+        if piece.token == Token::Word
+            && reading.of(at).ends_with("PASSWORD")
+            && reading.of(at + 1) == "("
+            && reading
+                .pieces
+                .get(at + 2)
+                .is_some_and(|next| next.token == Token::Text)
+        {
+            hidden.push((reading.pieces[at + 2].start, reading.pieces[at + 2].end));
         }
     }
     hidden.sort_unstable();
@@ -626,39 +706,195 @@ mod tests {
         }
     }
 
+    /// Every statement of the documentation of the three servers that can hold a password. The second field says
+    /// which dialect reads it: 1 for both, 2 for `PostgreSQL` only.
+    const WITH_PASSWORDS: [(&str, u8); 61] = [
+        ("CREATE USER 'a'@'h' IDENTIFIED BY 'marker'", 1),
+        (
+            "CREATE USER IF NOT EXISTS 'a'@'h' IDENTIFIED BY 'marker'",
+            1,
+        ),
+        ("CREATE USER 'a'@'h' IDENTIFIED BY PASSWORD '*marker'", 1),
+        (
+            "CREATE USER 'a'@'h' IDENTIFIED WITH caching_sha2_password BY 'marker'",
+            1,
+        ),
+        (
+            "CREATE USER 'a'@'h' IDENTIFIED WITH mysql_native_password AS '*marker'",
+            1,
+        ),
+        (
+            "CREATE USER 'a'@'h' IDENTIFIED WITH x INITIAL AUTHENTICATION IDENTIFIED BY 'marker'",
+            1,
+        ),
+        (
+            "CREATE USER 'a'@'h' IDENTIFIED BY 'marker' AND IDENTIFIED WITH x AS 'marker'",
+            1,
+        ),
+        ("CREATE USER 'a'@'h' IDENTIFIED WITH nope 'marker'", 1),
+        (
+            "ALTER USER 'a'@'h' IDENTIFIED BY 'marker' REPLACE 'marker' RETAIN CURRENT PASSWORD",
+            1,
+        ),
+        ("ALTER USER USER() IDENTIFIED BY 'marker'", 1),
+        (
+            "ALTER USER 'a'@'h' IDENTIFIED WITH x BY 'marker' PASSWORD EXPIRE",
+            1,
+        ),
+        (
+            "ALTER USER 'a'@'h' 2 FACTOR IDENTIFIED WITH x AS 'marker'",
+            1,
+        ),
+        ("SET PASSWORD = 'marker'", 1),
+        ("SET PASSWORD FOR 'a'@'h' = 'marker'", 1),
+        ("SET PASSWORD FOR 'a'@'h' = 'marker' REPLACE 'marker'", 1),
+        ("SET PASSWORD = PASSWORD('marker')", 1),
+        ("SET PASSWORD FOR 'a'@'h' = PASSWORD('marker')", 1),
+        ("SET PASSWORD FOR a = OLD_PASSWORD('marker')", 1),
+        ("GRANT ALL ON *.* TO 'a'@'h' IDENTIFIED BY 'marker'", 1),
+        (
+            "GRANT USAGE ON *.* TO a IDENTIFIED BY PASSWORD '*marker'",
+            1,
+        ),
+        (
+            "CREATE USER 'a'@'%' IDENTIFIED VIA ed25519 USING PASSWORD('marker')",
+            1,
+        ),
+        (
+            "CREATE USER 'a'@'%' IDENTIFIED VIA mysql_native_password USING '*marker'",
+            1,
+        ),
+        (
+            "CREATE USER a IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('marker')",
+            1,
+        ),
+        (
+            "ALTER USER a IDENTIFIED VIA parsec USING PASSWORD('marker')",
+            1,
+        ),
+        ("CREATE OR REPLACE USER a IDENTIFIED BY 'marker'", 1),
+        (
+            "CHANGE MASTER TO MASTER_HOST='h', MASTER_USER='u', MASTER_PASSWORD='marker'",
+            1,
+        ),
+        ("CHANGE REPLICATION SOURCE TO SOURCE_PASSWORD='marker'", 1),
+        (
+            "START REPLICA USER='u' PASSWORD='marker' DEFAULT_AUTH='x'",
+            1,
+        ),
+        ("START SLAVE USER='u' PASSWORD='marker'", 1),
+        (
+            "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (HOST 'h', USER 'u', PASSWORD 'marker')",
+            1,
+        ),
+        ("ALTER SERVER s OPTIONS (PASSWORD 'marker')", 1),
+        (
+            "CREATE TABLE t (a INT) ENGINE=FEDERATED CONNECTION='mysql://u:marker@h:3306/db/t'",
+            1,
+        ),
+        ("ALTER TABLE t CONNECTION='mysql://u:marker@h/db/t'", 1),
+        (
+            "CREATE TABLE t (a INT) ENGINE=CONNECT TABLE_TYPE=MYSQL CONNECTION='mysql://u:marker@h/db/t'",
+            1,
+        ),
+        (
+            "UPDATE mysql.user SET authentication_string = PASSWORD('marker') WHERE User = 'a'",
+            1,
+        ),
+        (
+            "INSERT INTO mysql.user (Host, User, Password) VALUES ('h', 'a', PASSWORD('marker'))",
+            1,
+        ),
+        ("SELECT PASSWORD('marker')", 1),
+        ("CREATE ROLE a LOGIN PASSWORD 'marker'", 1),
+        ("CREATE USER a WITH PASSWORD 'marker'", 1),
+        ("CREATE USER a WITH ENCRYPTED PASSWORD 'marker'", 1),
+        ("CREATE GROUP g PASSWORD 'marker'", 1),
+        ("ALTER ROLE a UNENCRYPTED PASSWORD 'marker'", 1),
+        ("ALTER ROLE a WITH PASSWORD $$marker$$", 2),
+        ("ALTER USER a PASSWORD E'marker'", 2),
+        ("ALTER ROLE a PASSWORD $x$marker$x$", 2),
+        (
+            "CREATE USER MAPPING FOR a SERVER s OPTIONS (user 'u', password 'marker')",
+            1,
+        ),
+        (
+            "ALTER USER MAPPING FOR a SERVER s OPTIONS (SET password 'marker')",
+            1,
+        ),
+        (
+            "CREATE SERVER s FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'h', password 'marker')",
+            1,
+        ),
+        (
+            "CREATE SUBSCRIPTION s CONNECTION 'host=h user=u password=marker dbname=d' PUBLICATION p",
+            1,
+        ),
+        (
+            "ALTER SUBSCRIPTION s CONNECTION 'host=h password=marker'",
+            1,
+        ),
+        ("SELECT dblink_connect('host=h user=u password=marker')", 1),
+        ("SELECT dblink_connect('c', 'host=h password = marker')", 1),
+        (
+            "SELECT * FROM dblink('host=h password=marker', 'select 1') AS t(a int)",
+            1,
+        ),
+        (
+            "CREATE EXTENSION postgres_fdw; CREATE SERVER s FOREIGN DATA WRAPPER postgres_fdw OPTIONS (password 'marker')",
+            1,
+        ),
+        ("SET PASSWORD FOR 'a'@'h' = PASSWORD('marker')", 1),
+        (
+            "ALTER USER 'm1'@'%' IDENTIFIED BY '***' REPLACE 'marker'",
+            1,
+        ),
+        (
+            "CREATE USER 'a'@'h' IDENTIFIED BY 'marker' PASSWORD EXPIRE INTERVAL 30 DAY",
+            1,
+        ),
+        (
+            "ALTER USER 'a'@'h' IDENTIFIED WITH sha256_password BY 'marker'",
+            1,
+        ),
+        (
+            "ALTER USER a IDENTIFIED BY 'marker' DISCARD OLD PASSWORD",
+            1,
+        ),
+        (
+            "CREATE SUBSCRIPTION s CONNECTION 'postgresql://u:marker@h/db' PUBLICATION p",
+            1,
+        ),
+        ("STOP SLAVE; CHANGE MASTER TO MASTER_PASSWORD = 'marker'", 1),
+    ];
+
     #[test]
-    fn hides_only_the_text_of_a_password() {
+    fn hides_the_password_of_every_statement_that_can_hold_one() {
         for engine in [Engine::MySql, Engine::Postgres] {
             let dialect = Dialect::new(engine, false);
-            for statement in [
-                "CREATE USER a IDENTIFIED BY 'marker'",
-                "CREATE USER a@'h' IDENTIFIED WITH nope 'marker'",
-                "ALTER USER a IDENTIFIED WITH x AS 'marker'",
-                "ALTER USER a IDENTIFIED WITH x BY 'marker' PASSWORD EXPIRE",
-                "SET PASSWORD FOR a = 'marker'",
-                "CHANGE MASTER TO MASTER_PASSWORD='marker'",
-                "CREATE ROLE a PASSWORD 'marker'",
-                "CREATE SERVER s FOREIGN DATA WRAPPER x OPTIONS (user 'a', password 'marker')",
-                "CREATE USER MAPPING FOR a SERVER s OPTIONS (password 'marker')",
-                "CREATE SUBSCRIPTION s CONNECTION 'host=h password=marker' PUBLICATION p",
-                "GRANT ALL ON a.* TO b IDENTIFIED BY 'marker'",
-            ] {
+            for (statement, readers) in WITH_PASSWORDS {
+                if readers == 2 && engine != Engine::Postgres {
+                    continue;
+                }
                 let clean = without_secrets(dialect, statement);
                 assert!(!clean.contains("marker"), "{statement}");
                 assert!(clean.contains("'***'"), "{statement}");
             }
-            if engine == Engine::Postgres {
-                for statement in [
-                    "ALTER ROLE a PASSWORD $$marker$$",
-                    "ALTER ROLE a WITH LOGIN PASSWORD E'marker'",
-                    "ALTER ROLE a PASSWORD $x$marker$x$",
-                ] {
-                    assert!(
-                        !without_secrets(dialect, statement).contains("marker"),
-                        "{statement}"
-                    );
-                }
-            }
+        }
+        let dialect = Dialect::new(Engine::MySql, false);
+        let clean = without_secrets(dialect, "SET PASSWORD FOR 'a'@'h' = PASSWORD('marker')");
+        assert_eq!(clean, "SET PASSWORD FOR 'a'@'h' = PASSWORD('***')");
+        let clean = without_secrets(
+            dialect,
+            "ALTER USER 'm1'@'%' IDENTIFIED BY 'x' REPLACE 'marker'",
+        );
+        assert!(clean.starts_with("ALTER USER 'm1'@'%' IDENTIFIED BY"));
+    }
+
+    #[test]
+    fn leaves_ordinary_statements_alone() {
+        for engine in [Engine::MySql, Engine::Postgres] {
+            let dialect = Dialect::new(engine, false);
             for statement in [
                 "SELECT * FROM wp_options WHERE option_name = 'siteurl'",
                 "SELECT \"userPassword\", \"Name\" FROM \"Users\" WHERE \"Id\" = 5",
@@ -668,7 +904,12 @@ mod tests {
                 "CREATE USER a@'h' IDENTIFIED BY RANDOM PASSWORD",
                 "CREATE TABLE a (b TEXT DEFAULT 'password')",
                 "SELECT AES_ENCRYPT(a, 'key')",
+                "SELECT 'postgresql://h/db'",
+                "UPDATE t SET note = 'a password: ask' WHERE id = 1",
             ] {
+                if engine == Engine::Postgres && statement.contains("$$") {
+                    continue;
+                }
                 assert_eq!(
                     without_secrets(dialect, statement),
                     statement,

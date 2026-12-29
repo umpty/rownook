@@ -350,6 +350,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .item(&item("open-file", "Open .sql File\u{2026}", "Cmd+O")?)
         .separator()
         .item(&item("close-tab", "Close Tab", "Cmd+W")?)
+        .item(&item("reopen-tab", "Reopen Tab", "Cmd+Shift+T")?)
         .item(&item("close-window", "Close Window", "Cmd+Shift+W")?)
         .build()?;
     let edit = SubmenuBuilder::new(app, "Edit")
