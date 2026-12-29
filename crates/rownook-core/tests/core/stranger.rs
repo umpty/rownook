@@ -386,6 +386,50 @@ async fn a_password_in_plain_text_needs_a_known_server() {
     }
 }
 
+/// An address of this machine that is not a loopback address, so that a server there is nobody the program knows.
+fn own_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let address = socket.local_addr().ok()?.ip();
+    (!address.is_loopback()).then_some(address)
+}
+
+#[tokio::test]
+async fn gives_no_sealed_password_to_a_server_nobody_vouches_for() {
+    let Some(address) = own_address() else {
+        return;
+    };
+    let listener = TcpListener::bind((address, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.write_all(&greeting(false)).await.unwrap();
+        hear(&mut stream).await;
+        let switch = [&b"\xfecaching_sha2_password\0"[..], b"ijklmnopqrst\0"].concat();
+        stream.write_all(&packet(2, &switch)).await.unwrap();
+        hear(&mut stream).await;
+        stream.write_all(&packet(4, &[1, 4])).await.unwrap();
+        hear(&mut stream).await;
+        let key = [&[1][..], include_bytes!("test-public-key.pem")].concat();
+        stream.write_all(&packet(6, &key)).await.unwrap();
+        hear(&mut stream).await
+    });
+    let mut wanted = login(0);
+    wanted.endpoint = Endpoint::Host {
+        host: address.to_string(),
+        port,
+        tunnel: None,
+    };
+    wanted.port = port;
+    let result = MySql::open(wanted).await;
+    let heard = server.await.unwrap();
+    assert_eq!(
+        heard, b"",
+        "the password was sent sealed to a stranger: {result:?}"
+    );
+    assert!(result.is_err());
+}
+
 fn message(letter: u8, body: &[u8]) -> Vec<u8> {
     let length = u32::try_from(body.len() + 4).expect("a short message");
     [&[letter], &length.to_be_bytes()[..], body].concat()

@@ -269,6 +269,8 @@ struct SignIn<'a> {
     privacy: Privacy,
     /// The server is certainly the one that was meant.
     is_known: bool,
+    /// It goes through `ssh`, so nobody in between can change what comes back.
+    is_tunnelled: bool,
 }
 
 impl SignIn<'_> {
@@ -322,6 +324,13 @@ impl SignIn<'_> {
                         }
                         ("caching_sha2_password", [4]) => vec![2],
                         ("parsec", salt) => auth::parsec(self.password, &seed, salt)?,
+                        ("caching_sha2_password" | "sha256_password", _)
+                            if !self.is_known && !self.is_tunnelled =>
+                        {
+                            return Err(Problem::refused(
+                                "The server asks for the password sealed with a key, and nobody vouches for this server",
+                            ));
+                        }
                         ("caching_sha2_password" | "sha256_password", key) => {
                             auth::sealed(self.password, &seed, key)?
                         }
@@ -478,6 +487,7 @@ async fn sign_in(login: &Login) -> Result<(Line, Greeting, Protection, u16)> {
         password: login.password.as_bytes(),
         privacy,
         is_known,
+        is_tunnelled: login.endpoint.has_tunnel(),
     };
     let plugin = match greeting.plugin.as_str() {
         plugin @ ("mysql_native_password" | "caching_sha2_password") => plugin.to_owned(),
