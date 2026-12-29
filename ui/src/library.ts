@@ -2,7 +2,7 @@ import { call, nothing } from './core.ts';
 import { ask } from './dialog.ts';
 import { button, el, fill } from './dom.ts';
 import { text } from './fields.ts';
-import { type Favourite, favourites, historyEntries } from './model.ts';
+import { cleaning, type Favourite, favourites, historyEntries } from './model.ts';
 
 const most = 300;
 
@@ -16,14 +16,47 @@ function moment(seconds: number): string {
 
 /** Queries that were kept, and those that were run. */
 export async function openLibrary(use: (statement: string) => void): Promise<void> {
-  const [kept, before] = await Promise.all([
+  const [kept, before, cleaned] = await Promise.all([
     call('favourites', {}, favourites),
     call('history', {}, historyEntries),
+    call('history-cleaning', {}, cleaning).catch(() => null),
   ]);
   let mine: readonly Favourite[] = kept;
   let entries = before;
   let chosen: string | undefined;
   const list = el('ul', { class: 'library' });
+  const notice = el('p', { class: 'warning' });
+  const tellCleaning = (done: typeof cleaned): void => {
+    if (done === null) {
+      notice.hidden = true;
+      return;
+    }
+    notice.hidden = false;
+    const said = [
+      done.changed > 0 ? `${done.changed} passwords hidden in the history` : undefined,
+      done.unreadable > 0 ? `${done.unreadable} lines not readable` : undefined,
+    ].filter(Boolean);
+    const gone = (): void => tellCleaning(null);
+    fill(
+      notice,
+      `${said.join(', ')} `,
+      button(
+        'Undo',
+        () => void call('undo-history-cleaning', {}, nothing).then(refresh).then(gone),
+        {
+          kind: 'plain',
+        },
+      ),
+      button('Remove the copy', () => void call('remove-history-copy', {}, nothing).then(gone), {
+        kind: 'plain',
+      }),
+    );
+  };
+  tellCleaning(cleaned);
+  const refresh = async (): Promise<void> => {
+    entries = await call('history', {}, historyEntries);
+    draw();
+  };
   const line = (title: string, statement: string, more?: HTMLElement): HTMLElement =>
     el(
       'li',
@@ -108,6 +141,7 @@ export async function openLibrary(use: (statement: string) => void): Promise<voi
           });
         }),
       ),
+      notice,
       list,
     ],
     action: 'Insert',

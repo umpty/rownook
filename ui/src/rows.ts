@@ -23,6 +23,7 @@ import {
 } from './model.ts';
 import { review, rows as rowsText } from './review.ts';
 import { z } from './shape.ts';
+import { track, typed } from './typing.ts';
 import { openValue, readWhole } from './value.ts';
 
 const locks = {
@@ -523,11 +524,14 @@ export class RowsView {
     holder.style.top = `${box.top}px`;
     holder.style.width = `${Math.max(box.width, 120)}px`;
     let isDone = false;
+    const release = track(() => input.value !== value);
+    input.addEventListener('input', typed);
     const finish = (isKept: boolean, next?: Place): void => {
       if (isDone) {
         return;
       }
       isDone = true;
+      release();
       this.#editor = undefined;
       const typed = input.value;
       holder.remove();
@@ -558,7 +562,12 @@ export class RowsView {
         finish(true, { row, column: place + (event.shiftKey ? -1 : 1) });
       }
     });
-    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('blur', () => {
+      // A question that comes over the field does not end what is typed in it.
+      if (document.querySelector('dialog[open]') === null) {
+        finish(true);
+      }
+    });
     this.#editor = holder;
     this.#holder.append(holder);
     input.focus();

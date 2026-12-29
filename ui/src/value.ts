@@ -5,6 +5,7 @@ import { el } from './dom.ts';
 import { check } from './fields.ts';
 import { type Input, whole } from './model.ts';
 import { pretty } from './pretty.ts';
+import { track, typed } from './typing.ts';
 
 type Asked = {
   readonly sheet: number;
@@ -36,15 +37,18 @@ export async function openValue(asked: Asked): Promise<Input | undefined> {
     with: { 'aria-label': asked.name, spellcheck: 'false', readonly: asked.isLocked },
   });
   area.value = content;
+  area.addEventListener('input', typed);
   let isNull = now.kind === 'null';
   area.disabled = isNull;
   const nullBox = check('NULL', isNull, (value) => {
     isNull = value;
     area.disabled = value;
+    typed();
   });
   const name = isBytes ? uuid(content) : undefined;
   const json = isBytes ? undefined : pretty(content);
   const size = isBytes ? content.length / 2 : new TextEncoder().encode(content).length;
+  const release = track(() => !asked.isLocked && !isNull && area.value !== content);
   const answer = await ask({
     title: asked.name,
     isWide: true,
@@ -73,6 +77,7 @@ export async function openValue(asked: Asked): Promise<Input | undefined> {
       return isRight ? { kind: 'hex', value: digits } : undefined;
     },
   });
+  release();
   // A text area turns every line break into a plain one. What nobody changed is left as it was.
   const before = content.replace(/\r\n?/g, '\n');
   if (
