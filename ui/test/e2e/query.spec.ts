@@ -120,6 +120,36 @@ test('texts, favourites and history are there again', async ({ page, app }) => {
   });
 });
 
+test('keeping a query under a name that exists asks before it replaces', async ({ page, app }) => {
+  await connect(page, app.database(shop));
+  const keep = async (statement: string): Promise<void> => {
+    await write(page, statement);
+    await page.getByRole('button', { name: 'Keep' }).click();
+    await page.getByRole('dialog').getByLabel('Name').fill('report');
+    await page.keyboard.press('Enter');
+  };
+  await keep("SELECT 'first';");
+  await keep("SELECT 'second';");
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading')).toHaveText('Replace report?');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Library' }).click();
+  await expect(page.locator('.library-item')).toHaveCount(1);
+  await expect(page.locator('.library-item')).toContainText("SELECT 'first';");
+});
+
+test('a closed tab comes back with its text by one key', async ({ page, app }) => {
+  await connect(page, app.database(shop));
+  await write(page, 'SELECT 42 AS never_run');
+  await page.keyboard.press('ControlOrMeta+t');
+  await page.getByRole('button', { name: 'Query 1', exact: true }).click();
+  await page.keyboard.press('ControlOrMeta+w');
+  await expect(page.getByRole('button', { name: 'Query 1', exact: true })).toBeHidden();
+  await expect(page.locator('.cm-content:visible')).not.toContainText('never_run');
+  await page.keyboard.press('ControlOrMeta+Shift+t');
+  await expect(page.locator('.cm-content:visible')).toContainText('SELECT 42 AS never_run');
+});
+
 test('names of tables and columns are completed', async ({ page, app }) => {
   await connect(
     page,

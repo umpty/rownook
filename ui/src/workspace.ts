@@ -81,6 +81,10 @@ export class Workspace {
   #saving = 0;
   #isUnsaved = false;
   #isClosing = false;
+  /** The texts of query tabs that were closed, the last one on top. */
+  readonly #closed: string[] = [];
+  /** Something was typed that is not written yet. */
+  #isTyped = false;
   /** Changes of a file that are not in any file yet. */
   #isAhead = false;
   readonly #ahead = el('span', { with: { role: 'status' } });
@@ -532,6 +536,8 @@ export class Workspace {
   /** Writes the texts away a moment after the last key, so that a crash loses at most that moment. */
   #keepDrafts(): void {
     clearTimeout(this.#saving);
+    this.#isTyped = !this.#isDump;
+    this.#tell();
     this.#saving = window.setTimeout(() => void this.#writeDrafts(), 1000);
   }
 
@@ -543,6 +549,8 @@ export class Workspace {
     }
     const texts = this.#open.flatMap((tab) => tab.query?.editor.text ?? []);
     await call('drafts', { id: this.#draftId, texts }, nothing).catch(() => undefined);
+    this.#isTyped = false;
+    this.#tell();
   }
 
   #add(tab: Tab): void {
@@ -607,7 +615,7 @@ export class Workspace {
   }
 
   #tell(): void {
-    const isUnsaved = this.#isAhead || this.#open.some(loses);
+    const isUnsaved = this.#isAhead || this.#isTyped || this.#open.some(loses);
     if (isUnsaved !== this.#isUnsaved) {
       this.#isUnsaved = isUnsaved;
       void call('unsaved', { unsaved: isUnsaved }, nothing);
@@ -618,12 +626,17 @@ export class Workspace {
   async choose(item: string): Promise<void> {
     if (item === 'new-query') {
       this.openQuery();
+    } else if (item === 'reopen-tab') {
+      this.#reopen();
     } else if (item === 'close-tab' && this.#now) {
       await this.#close(this.#now);
-    } else if (item === 'close' && !this.#isClosing) {
+    } else if (item === 'close') {
+      await call('asking', {}, nothing);
+      if (this.#isClosing) {
+        return;
+      }
       this.#isClosing = true;
       try {
-        await call('asking', {}, nothing);
         if (await this.#mayClose(this.#open, this.#isAhead)) {
           await this.#writeDrafts();
           await call('close-window', {}, nothing);
@@ -656,6 +669,13 @@ export class Workspace {
     return answer === true;
   }
 
+  #reopen(): void {
+    const text = this.#closed.pop();
+    if (text !== undefined) {
+      this.openQuery(text);
+    }
+  }
+
   async #close(tab: Tab): Promise<void> {
     if (await this.#mayClose([tab])) {
       await this.#remove(tab);
@@ -664,6 +684,10 @@ export class Workspace {
 
   async #remove(tab: Tab): Promise<void> {
     const at = this.#open.indexOf(tab);
+    const typed = tab.query?.editor.text ?? '';
+    if (typed.trim() !== '') {
+      this.#closed.push(typed);
+    }
     this.#open = this.#open.filter((one) => one !== tab);
     tab.element.remove();
     const next = this.#open[Math.min(at, this.#open.length - 1)];
@@ -703,7 +727,7 @@ export class Workspace {
       return;
     }
     const acts: Readonly<Record<string, () => void>> = {
-      t: () => this.openQuery(),
+      t: () => (event.shiftKey ? this.#reopen() : this.openQuery()),
       w: () => void (this.#now && this.#close(this.#now)),
       p: () => this.#find.select(),
       // In a table with changes the same keys look through those first.
