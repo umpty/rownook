@@ -44,7 +44,7 @@ UPDATE users SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE
 INSERT INTO users (name, note) VALUES ('identified', 'by the user')
 DELETE FROM users WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE users ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_users ON users (name) WHERE city = 'Ede'
+CREATE INDEX i_users ON users (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM users WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM users u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM users
@@ -61,7 +61,7 @@ UPDATE user SET password_reset = 0, note = 'Set PASSWORD = your own word' WHERE 
 INSERT INTO user (name, note) VALUES ('identified', 'by the user')
 DELETE FROM user WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE user ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_user ON user (name) WHERE city = 'Ede'
+CREATE INDEX i_user ON user (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM user WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM user u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM user
@@ -78,7 +78,7 @@ UPDATE passwords SET password_reset = 0, note = 'Set PASSWORD = your own word' W
 INSERT INTO passwords (name, note) VALUES ('identified', 'by the user')
 DELETE FROM passwords WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE passwords ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_passwords ON passwords (name) WHERE city = 'Ede'
+CREATE INDEX i_passwords ON passwords (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM passwords WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM passwords u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM passwords
@@ -95,7 +95,7 @@ UPDATE accounts SET password_reset = 0, note = 'Set PASSWORD = your own word' WH
 INSERT INTO accounts (name, note) VALUES ('identified', 'by the user')
 DELETE FROM accounts WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE accounts ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_accounts ON accounts (name) WHERE city = 'Ede'
+CREATE INDEX i_accounts ON accounts (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM accounts WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM accounts u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM accounts
@@ -112,7 +112,7 @@ UPDATE identified_people SET password_reset = 0, note = 'Set PASSWORD = your own
 INSERT INTO identified_people (name, note) VALUES ('identified', 'by the user')
 DELETE FROM identified_people WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE identified_people ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_identified_people ON identified_people (name) WHERE city = 'Ede'
+CREATE INDEX i_identified_people ON identified_people (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM identified_people WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM identified_people u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM identified_people
@@ -129,7 +129,7 @@ UPDATE secrets SET password_reset = 0, note = 'Set PASSWORD = your own word' WHE
 INSERT INTO secrets (name, note) VALUES ('identified', 'by the user')
 DELETE FROM secrets WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE secrets ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_secrets ON secrets (name) WHERE city = 'Ede'
+CREATE INDEX i_secrets ON secrets (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM secrets WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM secrets u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM secrets
@@ -146,7 +146,7 @@ UPDATE wp_options SET password_reset = 0, note = 'Set PASSWORD = your own word' 
 INSERT INTO wp_options (name, note) VALUES ('identified', 'by the user')
 DELETE FROM wp_options WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE wp_options ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_wp_options ON wp_options (name) WHERE city = 'Ede'
+CREATE INDEX i_wp_options ON wp_options (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM wp_options WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM wp_options u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM wp_options
@@ -163,7 +163,7 @@ UPDATE logins SET password_reset = 0, note = 'Set PASSWORD = your own word' WHER
 INSERT INTO logins (name, note) VALUES ('identified', 'by the user')
 DELETE FROM logins WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE logins ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_logins ON logins (name) WHERE city = 'Ede'
+CREATE INDEX i_logins ON logins (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM logins WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM logins u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM logins
@@ -180,7 +180,7 @@ UPDATE admin_user SET password_reset = 0, note = 'Set PASSWORD = your own word' 
 INSERT INTO admin_user (name, note) VALUES ('identified', 'by the user')
 DELETE FROM admin_user WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE admin_user ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_admin_user ON admin_user (name) WHERE city = 'Ede'
+CREATE INDEX i_admin_user ON admin_user (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM admin_user WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM admin_user u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM admin_user
@@ -197,7 +197,7 @@ UPDATE user_roles SET password_reset = 0, note = 'Set PASSWORD = your own word' 
 INSERT INTO user_roles (name, note) VALUES ('identified', 'by the user')
 DELETE FROM user_roles WHERE secret = 'identified' AND created < '2024-01-01'
 ALTER TABLE user_roles ADD COLUMN note text DEFAULT 'hello'
-CREATE INDEX i_user_roles ON user_roles (name) WHERE city = 'Ede'
+CREATE INDEX i_user_roles ON user_roles (name) WHERE city = 'Oslo'
 SELECT COUNT(*) FROM user_roles WHERE password IS NULL OR secret IS NULL
 SELECT u.name, p.password FROM user_roles u JOIN passwords p ON p.user_id = u.id WHERE u.name = 'bob'
 SELECT 'IDENTIFIED BY ''x''' AS sentence FROM user_roles
@@ -211,7 +211,7 @@ INSERT INTO audit_log (action, detail) VALUES ('ALTER USER', 'IDENTIFIED BY used
 SELECT * FROM logs WHERE url LIKE '%?password=%'
 INSERT INTO docs VALUES ('Set PASSWORD = your own word')
 CREATE FUNCTION login(u text, p text) RETURNS boolean LANGUAGE sql AS $$ SELECT EXISTS (SELECT 1 FROM users WHERE name = u AND password = crypt(p, password)) $$
-CREATE INDEX i ON user (name) WHERE city = 'Ede'
+CREATE INDEX i ON user (name) WHERE city = 'Oslo'
 ALTER USER "my-app" SET search_path = "app", "public"
 CREATE TABLE user (id int PRIMARY KEY, name text DEFAULT 'anonymous', password text DEFAULT 'none')
 CREATE TABLE role (id int, name text COMMENT 'the role of a user')
