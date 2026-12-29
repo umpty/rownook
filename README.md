@@ -95,7 +95,7 @@ rownook connects to your databases and to nothing else.
 
 ## Servers
 
-| | Tested with | |
+| | Versions | |
 |---|---|---|
 | MySQL | 5.7 to 9 | 5.7 is not encrypted, because it only knows ways to encrypt that are no longer safe |
 | MariaDB | 10.6 to 12 | |
