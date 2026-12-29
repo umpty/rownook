@@ -427,7 +427,11 @@ async fn gives_no_sealed_password_to_a_server_nobody_vouches_for() {
         heard, b"",
         "the password was sent sealed to a stranger: {result:?}"
     );
-    assert!(result.is_err());
+    let refused = result.unwrap_err().to_string();
+    assert!(
+        refused.contains("Turn encryption on, or connect by SSH"),
+        "{refused}"
+    );
 }
 
 fn message(letter: u8, body: &[u8]) -> Vec<u8> {
