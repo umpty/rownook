@@ -1,6 +1,8 @@
 //! What is kept on this machine: connections, history, favourites and texts that are being written. Never a password.
 
 use crate::session::{Engine, Problem, Result};
+use crate::sql::classify::without_secrets;
+use crate::sql::quote::Dialect;
 use crate::wire::target::Endpoint;
 use crate::wire::tls::Mode;
 use serde::de::DeserializeOwned;
@@ -171,7 +173,59 @@ impl Store {
         builder
             .create(&directory)
             .map_err(|error| trouble(&directory, error))?;
-        Ok(Self { directory })
+        let store = Self { directory };
+        store.clean_history_once();
+        Ok(store)
+    }
+
+    /// The history of an older version may hold passwords that its rules did not hide. They are hidden once, by the
+    /// rules of this version, and the file says that this was done. A file that cannot be read is left as it is.
+    fn clean_history_once(&self) {
+        let done = self.path("history.cleaned-1");
+        if done.exists() {
+            return;
+        }
+        let path = self.path("history.jsonl");
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return,
+        };
+        let mut kept = Vec::new();
+        for line in text.lines() {
+            let Ok(mut entry) = serde_json::from_str::<Entry>(line) else {
+                continue;
+            };
+            let mut clean = entry.statement.clone();
+            for engine in [Engine::MySql, Engine::Postgres] {
+                clean = without_secrets(Dialect::new(engine, false), &clean);
+            }
+            if clean != entry.statement {
+                entry.statement = clean;
+                entry.masked = true;
+                entry.problem = entry.problem.map(|_| "Not done".to_owned());
+            }
+            kept.push(b'\n');
+            if serde_json::to_writer(&mut kept, &entry).is_err() {
+                return;
+            }
+        }
+        let next = self.path("history.jsonl.next");
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        let written = if text.is_empty() {
+            Ok(())
+        } else {
+            private(&mut options)
+                .open(&next)
+                .and_then(|mut file| file.write_all(&kept))
+                .and_then(|()| fs::rename(&next, &path))
+        };
+        if written.is_ok() {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create(true);
+            let _ = private(&mut options).open(done);
+        }
     }
 
     pub(crate) fn directory(&self) -> &Path {
@@ -370,6 +424,57 @@ mod tests {
             .save_drafts("a1", vec!["SELECT 1".to_owned()])
             .unwrap();
         assert_eq!(store.drafts("a1").unwrap(), ["SELECT 1"]);
+    }
+
+    #[test]
+    fn an_old_history_is_cleaned_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let entry = |statement: &str, problem: Option<&str>| Entry {
+            at: 1,
+            connection: "a".to_owned(),
+            schema: None,
+            statement: statement.to_owned(),
+            milliseconds: 1,
+            problem: problem.map(str::to_owned),
+            masked: false,
+        };
+        let old = [
+            entry("SET PASSWORD FOR '***'@'h' = PASSWORD('marker')", None),
+            entry(
+                "ALTER USER 'a'@'%' IDENTIFIED BY '***' REPLACE 'marker'",
+                Some("near 'marker'"),
+            ),
+            entry(
+                "SELECT * FROM wp_options WHERE option_name = 'siteurl'",
+                None,
+            ),
+        ];
+        let mut lines = String::new();
+        for one in &old {
+            lines.push('\n');
+            lines.push_str(&serde_json::to_string(one).unwrap());
+        }
+        fs::write(directory.path().join("history.jsonl"), lines).unwrap();
+        let store = Store::open(directory.path().to_owned()).unwrap();
+        let text = fs::read_to_string(directory.path().join("history.jsonl")).unwrap();
+        assert!(!text.contains("marker"), "{text}");
+        let history = store.history().unwrap();
+        assert_eq!(history.len(), 3);
+        assert!(history[1].masked && history[1].problem.as_deref() == Some("Not done"));
+        assert!(history[2].masked);
+        assert!(!history[0].masked);
+        assert_eq!(
+            history[0].statement,
+            "SELECT * FROM wp_options WHERE option_name = 'siteurl'"
+        );
+        store
+            .remember(&entry("SELECT 'marker' AS password", None))
+            .unwrap();
+        let again = Store::open(directory.path().to_owned()).unwrap();
+        assert!(
+            again.history().unwrap()[0].statement.contains("marker"),
+            "cleaned once, and not again"
+        );
     }
 
     #[test]
